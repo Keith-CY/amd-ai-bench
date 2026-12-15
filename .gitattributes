@@ -1,0 +1,6 @@
+* text=auto
+*.py text eol=lf
+*.md text eol=lf
+# Preserve CRLF in GitHub's source ZIP and in local clones.
+*.cmd -text
+README.txt -text
