@@ -2,7 +2,14 @@
 import ctypes, threading, datetime, hashlib, json, os, platform, re, secrets, shutil, subprocess, sys
 import tempfile, time, urllib.parse, zipfile
 from pathlib import Path, PurePosixPath
+import csv, math, statistics
 BASE=Path(__file__).resolve().parent
+# The embedded interpreter and -I omit the script's directory.
+sys.path.insert(0,str(BASE))
+import llama_windows
+import telemetry
+import tps_check
+OFFLINE=False
 os.chdir(BASE)
 CACHE=BASE/'downloads'
 MODEL_ID='amd/Qwen4-35B-A3B-fp16-ve-fp16-int4-rtn-gs32'
@@ -14,7 +21,7 @@ def now():
     return datetime.datetime.now().astimezone().isoformat(timespec='seconds')
 def write(p, obj):
     tmp=p.with_suffix(p.suffix+'.writing')
-    tmp.write_text(json.dumps(obj,ensure_ascii=False,indent=2),encoding='utf8')
+    tmp.write_text(json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf8')
     tmp.replace(p)
 CURL=str(Path(os.environ.get("SystemRoot",r"C:\Windows"))/"System32"/"curl.exe")
 # Pinned official release files, including exact lengths and SHA-256 from GitHub.
@@ -38,11 +45,12 @@ RELEASES = {
 }
 
 def get_https(url,output=None):
+    require(not OFFLINE,'补测需要之前的完整下载缓存。请用 5-HIP.cmd 补齐。')
     host=urllib.parse.urlsplit(url).hostname
     require(host in ('github.com','huggingface.co') and url.startswith('https://'),'下载地址无效')
     args=[CURL,'-q','--proto','=https','--proto-redir','=https','--fail','--location',
           '--retry','2','--connect-timeout','40','--speed-time','100','--speed-limit','20',
-          '--user-agent','Max390-hardware-check/2.0']
+          '--user-agent','Max390-hardware-check/3.0']
     if output is None:
         print('读取模型清单',host,flush=True)
         args+=['--silent','--show-error','--max-time','90','-H','Accept: application/json']
@@ -146,10 +154,10 @@ def gpu_config(folder,run):
         os.link(f,dest)
     write(run/'genai_config.json',cfg)
     return run
-def execute(args,out,env=None):
-    print('执行',Path(args[0]).name,*args[1:],flush=True)
+def execute(args,out,env=None,timeout=1500):
+    print('执行',Path(args[0]).name,out.stem,flush=True)
+    env=env or os.environ
     begin=time.monotonic()
-    timeout=7200 if 'sustained' in out.stem else 1500
     with out.open('wb') as f:
         proc=subprocess.Popen([str(a) for a in args],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=env)
         timer=threading.Timer(timeout,proc.kill)
@@ -162,6 +170,7 @@ def execute(args,out,env=None):
             rc=proc.wait()
         finally:
             timer.cancel()
+            proc.stdout.close()
             if proc.poll() is None:
                 proc.terminate()
                 try: proc.wait(8)
@@ -190,65 +199,52 @@ def hardware(result,info):
     rc,t=execute([exe,*choose,'-o',result/'gpu.clpeak.json'],result/'gpu-benchmark.txt')
     info['gpu_status']={'exit':rc,'wall_seconds':t}
     require(rc==0 and (result/'gpu.clpeak.json').is_file(),'未生成显卡测试数据，请查看 gpu-benchmark.txt。')
-def test_one(exe,folder,result,info,stage,length,gen,reps,batch=1):
-    log=result/(stage+'.txt')
-    args=[exe,'-i',folder,'-l',str(length),'-g',str(gen),'-r',str(reps),'-w','1','-b',str(batch)]
-    rec={'name':stage,'prompt':length,'output_limit':gen,'warmup':1,'batch':batch,'repetitions':reps,'start':now()}
-    info['tests'].append(rec)
-    write(result/'run.json',info)
-    env=os.environ.copy()
-    env['PATH']=str(exe.parent)+os.pathsep+env.get('PATH','')
-    rc,t=execute(args,log,env)
-    rec.update(exit=rc,wall_seconds=t,end=now())
-    write(result/'run.json',info)
-    print(f'[{stage}] 进程耗时 {t:.1f}s，含加载与预热。TPS 请看原始输出。')
-    return rc
 
-JOBS = [
-    ('01-short',2048,256,5,1),
-    ('02-long',16384,128,5,1),
-    ('03-before',2048,256,5,1),
-    ('04-sustained',4096,512,90,1),
-    ('05-after',2048,256,5,1),
-    ('06-batch1',2048,256,3,1),
-    ('07-batch2',2048,256,3,2),
-    ('08-batch4',2048,256,3,4),
-]
-def inference(result,info):
-    exe,info['hip_ep']=package('hip')
-    info['model']=MODEL_ID
-    src,info['revision']=model()
-    info['provider_requested']='AMDGPU / hip'
-    with tempfile.TemporaryDirectory(dir=BASE,prefix='runtime-model-') as tmp:
-        folder=gpu_config(src,Path(tmp))
-        info['config_override']=folder!=src
-        for job in JOBS:
-            name=job[0]
-            print('\n---',name,'---')
-            rc=test_one(exe,folder,result,info,*job)
-            if rc:
-                info['errors'].append(f'{name} exit={rc}')
-                if name in ('01-short','04-sustained') or rc<0 or rc>=0x80000000:
-                    print('基础测试或持续压测失败，或出现严重错误。停止后续负载。')
-                    return
-                print('本项未成功，继续下一项。')
+    data=json.loads((result/'gpu.clpeak.json').read_text('utf-8-sig'))
+    info['gpu_peaks']=gpu_peaks(data)
+    print('Vulkan',info['gpu_peaks'])
+
+
+def gpu_peaks(data):
+    matches=[d for d in data['devices'] if d['backend'].lower()=='vulkan'
+             and re.search(r'8050\s*S|gfx1151',d['name'],re.I)]
+    require(len(matches)==1,'clpeak 报告中未找到唯一的 8050S。')
+    peaks={}
+    for job in matches[0]['tests']:
+        scale={'FLOPS':(1e12,'TFLOPS'),'B/s':(1e9,'GB/s'),'OPS':(1e12,'TOPS')}.get(job.get('unit'))
+        if scale is None: continue
+        values=[m.get('value') for m in job.get('metrics',[])]
+        values=[v for v in values if isinstance(v,(int,float)) and math.isfinite(v) and v>0]
+        if values:
+            peaks[job['id']]=dict(value=round(max(values)/scale[0],5),unit=scale[1])
+    require('global_memory_bandwidth' in peaks and 'single_precision_compute' in peaks,
+            'clpeak 未返回有效显存带宽或 FP32 数据。')
+    return peaks
 
 def inventory(info):
     if os.name!='nt': return
     cmd="""$ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
 [ordered]@{
+  windows=(Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber)
+  memory=@(Get-CimInstance Win32_PhysicalMemory | Select-Object Capacity,ConfiguredClockSpeed,Speed)
   cpu=@((Get-CimInstance Win32_Processor).Name)
   gpu=@(Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion)
   ram_bytes=(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
 } | ConvertTo-Json -Depth 4 -Compress"""
     try:
-        data=subprocess.check_output(['powershell.exe','-NoProfile','-NonInteractive','-Command',cmd],
+        data=subprocess.check_output([str(telemetry.POWERSHELL),'-NoProfile','-NonInteractive','-Command',cmd],
                                      stderr=subprocess.DEVNULL,timeout=30)
         info['hardware']=json.loads(data.decode('utf-8-sig'))
         print('硬件信息',info['hardware'])
     except Exception:
         print('未能读取硬件信息，继续。')
+    try:
+        power=Path(os.environ['SystemRoot'])/'System32/powercfg.exe'
+        data=subprocess.check_output([str(power),'/getactivescheme'],timeout=10)
+        info['power_scheme_guid']=re.search(rb'[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}',data)[0].decode()
+    except Exception:
+        pass
 
 def protect(text):
     for src,replacement in [(str(BASE),'<TEST>'),(os.environ.get('USERPROFILE'),'<HOME>')]:
@@ -257,81 +253,188 @@ def protect(text):
             text=re.sub(re.escape(x),lambda _:replacement,text,flags=re.I)
     return text
 
+
+BACKENDS={'all':('Vulkan','ROCm'),'llama':('Vulkan','ROCm'),'vulkan':('Vulkan',),'rocm':('ROCm',)}
+HIP_MODES=('all','hip','short','quick')
+MICROS=('pp512','pp4096','tg128','tg128_d4096')
+
+
+def expected(mode):
+    names=set()
+    if mode in ('gpu','all'):
+        names.add('clpeak')
+    if mode in HIP_MODES:
+        plans=(mode,) if mode in ('short','quick') else ('main','b2','b4')
+        names.update(row[0] for plan in plans for row in tps_check.PLANS[plan])
+    for backend in BACKENDS.get(mode,()):
+        names.update(backend+'-'+name for name in MICROS)
+        names.update(f'llama-{backend}-{kind}-{n}' for kind in llama_windows.MODES
+                     for n,_ in llama_windows.LENGTHS)
+    return names
+
+
+def assess(info):
+    wanted=expected(info['mode'])
+    done={'clpeak'} if info.get('gpu_peaks') else set()
+    done.update(x['name'] for x in info['tests'] if x['status']=='ok' and x.get('decode_tps',0)>0)
+    done.update(k+'-'+name for k,m in info.get('micro',{}).items() for name,v in m.items() if v>0)
+    info['missing']=sorted(wanted-done)
+    info['progress']=f'{len(wanted & done)}/{len(wanted)}'
+    if not info['missing'] and not info['errors']:
+        return 'completed'
+    return 'partial' if wanted & done else 'failed'
+
+
+def comparisons(info):
+    valid={row['name']:row for row in info['tests'] if row['status']=='ok'}
+    values={}
+    if '03-before' in valid and '05-after' in valid:
+        values['HIP after vs before (%)']=100*(valid['05-after']['decode_tps']/valid['03-before']['decode_tps']-1)
+    if '04-sustained' in valid:
+        v=[sample['decode_tps'] for sample in valid['04-sustained']['samples']]
+        values['HIP last 10 vs first 10 (%)']=100*(statistics.median(v[-10:])/statistics.median(v[:10])-1)
+    for row in valid.values():
+        if row['mode']=='plain':
+            continue
+        base=valid.get(f"{row['engine']}-plain-{row['prompt']}")
+        if base:
+            row['speedup_vs_plain']=row['decode_tps']/base['decode_tps']
+            values[row['name']+' / plain (x)']=row['speedup_vs_plain']
+    return {name:round(value,4) for name,value in values.items()}
+
+
 def bundle(result,info):
+    info['comparisons']=comparisons(info)
     write(result/'run.json',info)
-    report=['Status: '+info['status'],'GPU benchmark: '+str(info.get('gpu_status',{})),
-            'Per-stage exit code and selected raw metric lines. See each log for full output.']
-    for rec in info['tests']:
-        report.append('\n'+rec['name']+'   exit='+str(rec.get('exit','interrupted')))
-        log=result/(rec['name']+'.txt')
-        if log.exists():
-            lines=[line.strip()[:500] for line in log.read_text('utf8',errors='replace').splitlines()
-                   if re.search(r'(?i)token|prefill|decode|latency|throughput|ttft|tps|tok/s',line)]
-            report+=lines[-15:]
-    report+=['\nErrors']+info['errors']
-    (result/'summary.txt').write_text('\n'.join(report)+'\n',encoding='utf8')
+    lines=[f"Radeon 8050S   v3   {info['mode']}   {info['status']}   {info['progress']}",
+           'Rates in tokens/s, TTFT in ms. HIP batch rates include all sequences.',
+           'HIP input_to_first includes the first output. It is not a standalone prefill measurement.']
+    for name,metric in info.get('gpu_peaks',{}).items():
+        lines.append(f"Vulkan {name}: {metric['value']} {metric['unit']}")
+    for backend,bench in info.get('micro',{}).items():
+        lines.append(backend+'  '+'  '.join(f'{key} {val:.2f}' for key,val in bench.items()))
+    fields=['name','status','engine','mode','prompt','output_limit','batch','repetitions','device',
+            'ttft_ms','decode_tps','stream_tps','prefill_tps','input_to_first_tps','acceptance_pct','speedup_vs_plain']
+    with (result/'metrics.csv').open('w',encoding='utf-8-sig',newline='') as f:
+        writer=csv.DictWriter(f,fields,extrasaction='ignore')
+        writer.writeheader()
+        for row in info['tests']:
+            writer.writerow(row)
+            metrics='  '.join(f'{k} {row[k]:.2f}' for k in fields[9:-1] if k in row)
+            lines.append(f"{row['name']}  {row['status']}  {metrics}")
+    lines.extend(f'{name}: {v}' for name,v in info['comparisons'].items())
+    if 'telemetry' in info:
+        lines.append('Optional Windows telemetry: '+str(info['telemetry']))
+    if info.get('missing'):
+        lines.append('Missing: '+', '.join(info['missing']))
+    if info['errors']:
+        lines+=['','Errors',*info['errors']]
+    (result/'summary.txt').write_text('\n'.join(lines)+'\n',encoding='utf-8-sig')
     out=BASE/('Results-8050S-'+result.name+'.zip')
-    allowed={'summary.txt','run.json','gpu-benchmark.txt','gpu-list.txt','gpu.clpeak.json'}
-    allowed.update(job[0]+'.txt' for job in JOBS)
+    allowed={'summary.txt','metrics.csv','run.json','gpu-benchmark.txt','gpu-list.txt','gpu.clpeak.json','telemetry.jsonl'}
+    allowed.update(f'hip-{plan}.{ext}' for plan in tps_check.PLANS for ext in ('txt','json'))
+    allowed.update(f'llama-{api}-{stage}.txt' for api in llama_windows.ENGINES
+                   for stage in ('devices','micro','depth',*llama_windows.MODES))
     with zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED) as z:
         for name in sorted(allowed):
             p=result/name
             if p.is_file() and not p.is_symlink():
                 z.writestr(name,protect(p.read_text('utf8',errors='replace')))
-    print('\n状态',info['status'])
-    print('本次日志已打包，未上传。请将这个文件发回聊天：\n',out)
+    print('\n'+'\n'.join(lines))
+    print('\n本地报告已打包，未上传。\n',out)
     return out
 
+
 def suite(mode='gpu'):
-    require(mode in ('gpu','all'),'请选择 gpu 或 all。')
-    global EXTRACT_ROOT
-    with tempfile.TemporaryDirectory(dir=BASE,prefix='bench-tools-',ignore_cleanup_errors=True) as temp:
-        EXTRACT_ROOT=Path(temp)
-        return run_suite(mode)
+    global EXTRACT_ROOT,OFFLINE
+    require(mode in ('gpu',*HIP_MODES,*BACKENDS),'未知模式')
+    OFFLINE=mode in ('short','quick')
+    try:
+        with tempfile.TemporaryDirectory(dir=BASE,prefix='bench-tools-',ignore_cleanup_errors=True) as temp:
+            EXTRACT_ROOT=Path(temp)
+            return run_suite(mode)
+    finally:
+        OFFLINE=False
+
 
 def run_suite(mode):
     CACHE.mkdir(exist_ok=True)
     result=RESULT/(datetime.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(3))
     result.mkdir(parents=True)
-    info={'mode':mode,'network':'Windows system curl.exe, HTTPS, pinned tool archives','os':platform.version(),'start':now(),'tests':[],'status':'incomplete','errors':[]}
+    info=dict(protocol=3,mode=mode,os=platform.version(),start=now(),tests=[],status='incomplete',errors=[])
     write(result/'run.json',info)
+    b=sys.modules[__name__]
+    tasks=[]
+    if mode in ('all','gpu'):
+        tasks.append(('Vulkan / clpeak',hardware))
+    if mode in HIP_MODES:
+        tasks.append(('Qwen4 / HIP EP',lambda r,i:tps_check.test_hip(b,r,i)))
+    if mode in BACKENDS:
+        tasks.append(('Qwen4 / llama.cpp',lambda r,i:llama_windows.test_llama(b,r,i,BACKENDS[mode])))
     try:
         inventory(info)
-        tasks=[('Vulkan / clpeak',hardware)]
-        if mode=='all': tasks.append(('Qwen4 / HIP EP',inference))
-        for label,fn in tasks:
-            print('\n===',label,'===')
-            try:
-                fn(result,info)
-            except Exception as e:
-                err=label+' '+type(e).__name__+' '+str(e)[:750]
-                info['errors'].append(err)
-                print('未完成',err)
-            write(result/'run.json',info)
-        if not info['errors'] and (mode=='gpu' or len(info['tests'])==len(JOBS)):
-            info['status']='completed'
-        elif any(r.get('exit')==0 for r in info['tests']+[info.get('gpu_status',{})]):
-            info['status']='partial'
-        else: info['status']='failed'
+        with telemetry.record(result,info):
+            for label,fn in tasks:
+                print('\n===',label,'===')
+                try:
+                    fn(result,info)
+                except Exception as exc:
+                    err=label+' '+type(exc).__name__+' '+str(exc)[:750]
+                    info['errors'].append(err)
+                    print('未完成',err)
+                write(result/'run.json',info)
+        info['status']=assess(info)
     except KeyboardInterrupt:
+        assess(info)
         info['status']='interrupted'
         print('已停止，正在打包已有记录。')
+    except Exception as exc:
+        info['errors'].append(f'运行异常 {exc}')
+        info['status']=assess(info)
     finally:
         info['end']=now()
         out=bundle(result,info)
     return out,info
 
+
 def main():
-    require(os.name=='nt' and platform.machine().lower() in ('amd64','x86_64'),'请在 Windows x64 运行。')
-    awake=ctypes.windll.kernel32.SetThreadExecutionState
+    require(os.name=='nt' and platform.machine().lower() in ('amd64','x86_64')
+            and sys.maxsize>2**32,'请在 Windows x64 运行。')
+    mode=sys.argv[1] if len(sys.argv)>1 else 'gpu'
+    if mode=='check':
+        tps_check.show_previous(BASE)
+        mode={'1':'short','2':'quick'}.get(input('输入 1 补短测，2 补短测和长测，直接回车退出 > ').strip())
+        if not mode:
+            return 0
+    # The v2 runner predates the named mutex. Check for its active native benchmark.
+    try:
+        proc=subprocess.run([str(telemetry.POWERSHELL),'-NoProfile','-NonInteractive','-Command',
+                             'if (Get-Process -Name model_benchmark -ErrorAction SilentlyContinue) { exit 23 }'],
+                            capture_output=True,timeout=12)
+        require(proc.returncode!=23,'检测到 model_benchmark 正在运行。请等上一轮测试结束后再运行。')
+    except (OSError,subprocess.TimeoutExpired):
+        print('未能检查旧版进程，请避免同时运行两套测试。')
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    kernel.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_wchar_p]
+    kernel.CreateMutexW.restype=ctypes.c_void_p
+    kernel.CloseHandle.argtypes=[ctypes.c_void_p]
+    ctypes.set_last_error(0)
+    mutex=kernel.CreateMutexW(None,0,r'Local\RadeonBench8050S-v3')
+    require(mutex,'无法创建互斥锁。')
+    if ctypes.get_last_error()==183:
+        kernel.CloseHandle(mutex)
+        raise RuntimeError('已有测试运行。')
+    awake=kernel.SetThreadExecutionState
     awake.argtypes=[ctypes.c_uint]
     awake.restype=ctypes.c_uint
     held=awake(0x80000001)
     try:
-        _,info=suite(sys.argv[1] if len(sys.argv)>1 else 'gpu')
+        _,info=suite(mode)
         return 0 if info['status']=='completed' else 1
     finally:
         if held: awake(0x80000000)
+        kernel.CloseHandle(mutex)
+
 
 if __name__=='__main__':
     if hasattr(sys.stdout,'reconfigure'):

@@ -29,3 +29,6 @@ __pycache__/
 .idea/
 .DS_Store
 Thumbs.db
+/Qwen4-GGUF/
+/TPS-8050S-*.json
+*.jsonl
