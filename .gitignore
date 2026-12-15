@@ -1,0 +1,31 @@
+# Local downloads and temporary workspaces
+/downloads/
+/runtime-*/
+/bench-tools-*/
+/Qwen4-AMD-INT4/
+*.part
+*.writing
+*.zip
+*.exe
+*.dll
+*.onnx
+*.safetensors
+*.gguf
+*.bin
+
+# Hardware inventories and benchmark results
+/results/
+*.clpeak.json
+*.log
+*.csv
+
+# Python and local editor state
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
