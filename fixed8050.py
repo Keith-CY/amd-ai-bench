@@ -47,7 +47,7 @@ RELEASES = {
 def get_https(url,output=None):
     require(not OFFLINE,'补测需要之前的完整下载缓存。请用 5-HIP.cmd 补齐。')
     host=urllib.parse.urlsplit(url).hostname
-    require(host in ('github.com','huggingface.co') and url.startswith('https://'),'下载地址无效')
+    require(host in ('github.com','huggingface.co','stable.repo.amd.com') and url.startswith('https://'),'下载地址无效')
     args=[CURL,'-q','--proto','=https','--proto-redir','=https','--fail','--location',
           '--retry','2','--connect-timeout','40','--speed-time','100','--speed-limit','20',
           '--user-agent','Max390-hardware-check/3.0']
@@ -332,6 +332,7 @@ def bundle(result,info):
     (result/'summary.txt').write_text('\n'.join(lines)+'\n',encoding='utf-8-sig')
     out=BASE/('Results-8050S-'+result.name+'.zip')
     allowed={'summary.txt','metrics.csv','run.json','gpu-benchmark.txt','gpu-list.txt','gpu.clpeak.json','telemetry.jsonl'}
+    allowed.add('llama-ROCm-first-devices.txt')
     allowed.update(f'hip-{plan}.{ext}' for plan in tps_check.PLANS for ext in ('txt','json'))
     allowed.update(f'llama-{api}-{stage}.txt' for api in llama_windows.ENGINES
                    for stage in ('devices','micro','depth',*llama_windows.MODES))

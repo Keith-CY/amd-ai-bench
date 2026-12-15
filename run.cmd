@@ -6,9 +6,9 @@ set "RC=1"
 set "MODE="
 for %%A in (gpu all check llama hip vulkan rocm) do if /i "%~1"=="%%A" set "MODE=%%A"
 if not defined MODE goto :usage
-for %%F in (fixed8050.py telemetry.py llama_windows.py tps_check.py) do if not exist "%%F" goto :unpack
+for %%F in (fixed8050.py telemetry.py llama_windows.py rocm_windows.py tps_check.py) do if not exist "%%F" goto :unpack
 echo.
-echo   Radeon 8050S  /  Windows x64  /  Qwen4-35B-A3B  /  v3
+echo   Radeon 8050S  /  Windows x64  /  Qwen4-35B-A3B  /  v3.1
 echo   Local reports only. No admin access needed.
 echo   Do not run two benchmarks at once. Use AC power.
 if "%MODE%"=="check" goto :launch
@@ -20,6 +20,8 @@ if "%MODE%"=="llama" echo   llama.cpp Vulkan and ROCm, including MTP and DFlash2
 if "%MODE%"=="vulkan" echo   llama.cpp Vulkan only, shared GGUF. About 38 GB if new.
 if "%MODE%"=="rocm" echo   llama.cpp ROCm only, shared GGUF. About 38 GB if new.
 if "%MODE%"=="all" if not exist "Qwen4-AMD-INT4\genai_config.json" echo   No AMD cache here. Copy the v3 files to your old benchmark folder first to reuse it.
+for %%A in (all llama rocm) do if "%MODE%"=="%%A" echo   If ROCm lists no GPU, an additional 1.68 GB AMD runtime is downloaded once.
+if "%MODE%"=="rocm" if exist "Qwen4-GGUF\UD-Q4_K_M\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf" echo   Existing GGUF cache detected. Verified files are reused.
 echo   Uses existing Python or downloads verified portable Python if needed.
 choice /C YN /N /M "Start %MODE%? [Y/N] "
 if not errorlevel 1 exit /b 0

@@ -14,6 +14,8 @@ import time
 import urllib.request
 import urllib.error
 
+import rocm_windows
+
 ENGINES = {
     "ROCm": {
         "tag": "b13304",
@@ -314,6 +316,31 @@ def run_mode(b,result,info,backend,exe,env,models,device,mode):
                 b.write(result/'run.json',info)
 
 
+def resolve_device(b,result,backend,exe,env,meta):
+    listing='llama-'+backend+'-devices'
+    try:
+        out,err=command([exe,'--list-devices'],env,result,listing,60)
+        return choose_device(out+'\n'+err,backend)
+    except RuntimeError as exc:
+        if backend!='ROCm':
+            raise
+        log=result/(listing+'.txt')
+        if log.exists():
+            # Keep the initial diagnostic before retrying in the same private directory.
+            text=log.read_text('utf8',errors='replace')
+            if re.search(r'(?im)^\s*ROCm\d+\s*:',text):
+                raise  # Wrong/ambiguous device: runtime already loaded.
+            log.replace(result/'llama-ROCm-first-devices.txt')
+        meta['initial_probe']=str(exc)
+    rocm_windows.supply(b,exe.parent,env,meta)
+    out,err=command([exe,'--list-devices'],env,result,listing,60)
+    try:
+        return choose_device(out+'\n'+err,backend)
+    except RuntimeError as exc:
+        raise RuntimeError('添加官方 gfx1151 数学库后仍无法唯一识别 8050S。'
+                           '请保留 ZIP，核对 run.json 的 ROCm runtime、设备日志和 AMD 驱动。') from exc
+
+
 def test_llama(b,result,info,backends):
     b.RELEASES.update(ENGINES)
     info['llama']={'args':COMMON,'modes':MODES,'context':18432,'seed':8050,'temperature':0,
@@ -326,8 +353,7 @@ def test_llama(b,result,info,backends):
             info['llama'][backend]=meta
             env={k:v for k,v in os.environ.items() if not k.upper().startswith(('LLAMA_','GGML_'))}
             env['PATH']=str(exe.parent)+os.pathsep+env.get('PATH','')
-            out,err=command([exe,'--list-devices'],env,result,'llama-'+backend+'-devices',60)
-            device=choose_device(out+'\n'+err,backend)
+            device=resolve_device(b,result,backend,exe,env,meta)
             meta['device']=device
             ready[backend]=(exe,env,device)
         except Exception as exc:

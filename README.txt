@@ -1,4 +1,8 @@
-﻿Radeon 8050S · Qwen4-35B-A3B · Windows v3
+﻿Radeon 8050S · Qwen4-35B-A3B · Windows v3.1
+
+如果上次完成 22/35 且只缺 ROCm，完整解压覆盖到上次目录后运行 7-ROCm.cmd。
+自动尝试补齐 AMD 官方数学库，首次约 1.68 GB，不修改系统驱动，目标为 13/13。
+请同时保留上次和本次的 ZIP 文件。详细原理请查看 README.md。
 
 1. 先等旧测试退出。完整解压，把新版全部文件复制到旧 2-All.cmd 旁，替换同名文件。
    请保留 downloads、Qwen4-AMD-INT4、runtime-3149、results 和已有的 Qwen4-GGUF。

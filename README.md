@@ -1,6 +1,14 @@
-# Radeon 8050S Bench · Windows v3
+# Radeon 8050S Bench · Windows v3.1
 
 为 Ryzen AI Max 390、Radeon 8050S 和 128 GB 统一内存准备的重装前基准。语言模型固定为 **Qwen4-35B-A3B**，仅测文本推理。脚本不改 BIOS、显存分配、电源方案或驱动，不上传结果。
+
+## v3.1 · 只补测缺失的 ROCm 项目
+
+如果 v3 的结果为 `partial 22/35`，且 `llama-ROCm-devices.txt` 仅列出 `(none)`，把新版完整解压覆盖到原脚本目录，保留模型、downloads 和 results。在 PowerShell 运行 `.\7-ROCm.cmd`，按 Y。成功时应显示 `completed 13/13`，单独保存本次 ZIP。无需再跑 HIP EP 和 Vulkan。
+
+b13304 Windows 版的 `ggml-hip.dll` 依赖 `hipblas.dll`，其 ZIP 没有携带这个 DLL。工具先按原来的方式枚举设备。ROCm 没有列出 GPU 时，自动下载 [AMD 官方 ROCm 10.0.0 gfx1151 包](https://stable.repo.amd.com/rocm/core/tarball/therock-dist-windows-gfx1151-10.0.0.tar.gz)（约 1.68 GB，缓存到 downloads，预留 8 GB 空间用于补测）。核对长度和 SHA-256 后，仅提取配套的五个数学库 DLL、hipInfo.exe 及 250 个计算内核和数据文件到本次临时目录。只设置子进程的环境，未修改系统 PATH、注册表或驱动。已识别 8050S 时跳过额外下载。如果已有其他 ROCm 设备但目标不明确，不会自动切换到别的 GPU。
+
+第一次探测记录在 `llama-ROCm-first-devices.txt`，第二次在 `llama-ROCm-devices.txt`。若仍失败，请先查看 `run.json` 的 `llama.ROCm.runtime` 和 [AMD 支持矩阵](https://rocm.docs.amd.com/en/docs-10.0.0/compatibility/compatibility-matrix.html)。驱动、运行库和系统版本均可能影响结果，换驱动后应单独记录版本。已验证官方压缩包内容、依赖和提取逻辑，实际 Windows GPU 兼容性待实机确认。
 
 ## 从旧版升级
 
