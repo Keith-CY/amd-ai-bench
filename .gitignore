@@ -32,3 +32,10 @@ Thumbs.db
 /Qwen4-GGUF/
 /TPS-8050S-*.json
 *.jsonl
+
+# Only the audited snapshots are tracked.
+!/data/2026-12-16/platform/*.csv
+!/data/2026-12-16/context/*.csv
+!/data/2026-12-17/quality/*.csv
+/GEEKOM-Workloads.command
+/.ruff_cache/

@@ -1,10 +1,10 @@
 """Reproduce an empty b13304 Windows ROCm device list without a GPU."""
-from pathlib import Path
-import tempfile
-import unittest
-from unittest.mock import patch
 import io
 import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import llama_windows as ll
 import rocm_windows as roc

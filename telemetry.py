@@ -1,14 +1,17 @@
 """Best effort, machine-wide Windows sampling. Never changes power or driver settings."""
-from contextlib import contextmanager
+
 import json
 import os
-from pathlib import Path
 import subprocess
+from contextlib import contextmanager
+from pathlib import Path
 
-POWERSHELL=Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32/WindowsPowerShell/v1.0/powershell.exe'
+POWERSHELL = (
+    Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+)
 
 # Format-independent CIM class names, no process names, no user files. Missing data stays absent.
-SAMPLER=r"""
+SAMPLER = r"""
 $ErrorActionPreference='SilentlyContinue'
 [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
 $lhm=Get-CimClass -Namespace root/LibreHardwareMonitor -ClassName Sensor -OperationTimeoutSec 3
@@ -36,19 +39,28 @@ while (Get-Process -Id PARENT_PID) {
 
 
 @contextmanager
-def record(folder,info):
-    if os.name!='nt' or info['mode'] in ('short','quick'):
+def record(folder, info):
+    if os.name != "nt" or info["mode"] in ("short", "quick"):
         yield
         return
-    path=folder/'telemetry.jsonl'
-    child=None
-    with path.open('wb') as stream:
+    path = folder / "telemetry.jsonl"
+    child = None
+    with path.open("wb") as stream:
         try:
-            child=subprocess.Popen([str(POWERSHELL),'-NoProfile','-NonInteractive','-Command',
-                                    SAMPLER.replace('PARENT_PID',str(os.getpid()))],
-                                   stdout=stream,stderr=subprocess.DEVNULL,stdin=subprocess.DEVNULL)
+            child = subprocess.Popen(
+                [
+                    str(POWERSHELL),
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    SAMPLER.replace("PARENT_PID", str(os.getpid())),
+                ],
+                stdout=stream,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+            )
         except OSError:
-            print('未能启动传感器采集，继续测试。')
+            print("Cannot start sensor collection. Continuing.")
         try:
             yield
         finally:
@@ -59,14 +71,17 @@ def record(folder,info):
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait()
-    samples=[]
-    for line in path.read_text('utf-8-sig',errors='ignore').splitlines():
+    samples = []
+    for line in path.read_text("utf-8-sig", errors="ignore").splitlines():
         try:
-            row=json.loads(line)
-            if isinstance(row,dict) and row.get('at'):
+            row = json.loads(line)
+            if isinstance(row, dict) and row.get("at"):
                 samples.append(row)
         except ValueError:
             continue
-    path.write_text(''.join(json.dumps(row,ensure_ascii=False)+'\n' for row in samples),encoding='utf8')
-    info['telemetry']={'scope':'whole system, including idle/downloads','samples':len(samples),
-                       'sensor_samples':sum(bool(row.get('sensors')) for row in samples)}
+    path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in samples), encoding="utf8")
+    info["telemetry"] = {
+        "scope": "whole system, including idle/downloads",
+        "samples": len(samples),
+        "sensor_samples": sum(bool(row.get("sensors")) for row in samples),
+    }

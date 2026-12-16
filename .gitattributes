@@ -5,3 +5,7 @@
 *.cmd -text
 README.txt -text
 TPS-README.txt -text
+
+*.sh text eol=lf
+*.json text eol=lf
+*.csv text eol=lf

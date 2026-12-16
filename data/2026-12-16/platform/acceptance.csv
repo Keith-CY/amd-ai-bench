@@ -1,0 +1,13 @@
+group,Windows_pct,Ubuntu_pct
+llama-ROCm-mtp-512,69.75477,69.75477
+llama-ROCm-mtp-2048,58.81643,58.81643
+llama-ROCm-mtp-16384,64.59948,64.59948
+llama-ROCm-dflash2-512,25.32051,25.32051
+llama-ROCm-dflash2-2048,15.30374,15.30374
+llama-ROCm-dflash2-16384,33.62944,33.62944
+llama-Vulkan-mtp-512,75.14286,54.52436
+llama-Vulkan-mtp-2048,62.2807,62.2807
+llama-Vulkan-mtp-16384,71.07438,73.72881
+llama-Vulkan-dflash2-512,21.32565,27.69744
+llama-Vulkan-dflash2-2048,21.16992,28.49916
+llama-Vulkan-dflash2-16384,22.64706,31.50183

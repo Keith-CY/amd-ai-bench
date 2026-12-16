@@ -1,0 +1,189 @@
+{
+  "date_jst": "2026-12-17",
+  "platform": {
+    "cpu": "AMD RYZEN AI MAX 390 w/ Radeon 8050S",
+    "os": "Ubuntu 26.04.1 LTS",
+    "kernel": "7.0.0-48-generic",
+    "governor": "powersave"
+  },
+  "RAM_GB": 128,
+  "VRAM_GiB": 96,
+  "engine": "llama.cpp",
+  "version": "b13304",
+  "rocm": "10.0.0",
+  "engine_archive_sha256": "f627efd630434d4fa9b67c26675ba636c8c0e234da6d0d6818937221c178515c",
+  "rocm_archive_sha256": "4feabd9f2da72352df37f6d714a54847d3fe913c0341fbe2a6542c1164024baf",
+  "model": "unsloth/Qwen4-35B-A3B-GGUF",
+  "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+  "weights_sha256": {
+    "Q4": {
+      "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf": "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433",
+      "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+      "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf": "09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6"
+    },
+    "Q8": {
+      "Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf": "6c05843b3969dfe5cddd363859390cbd3c945442feee71928c03a15ac539ba04",
+      "Q8_0/Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e",
+      "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf": "09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6"
+    }
+  },
+  "performance": {
+    "protocol": "A-256k-v1",
+    "args": [
+      "-t",
+      "8",
+      "-b",
+      "2048",
+      "-ub",
+      "512",
+      "-fa",
+      "on",
+      "-ngl",
+      "999",
+      "-ctk",
+      "f16",
+      "-ctv",
+      "f16",
+      "-lzm",
+      "auto"
+    ],
+    "parallel": 1,
+    "cache_ram": 0,
+    "profiles": [
+      [
+        "ROCm",
+        "mtp"
+      ]
+    ],
+    "seed": 8050,
+    "temperature": 0,
+    "ignore_eos": true,
+    "ctx_shift": false,
+    "poll_seconds": 2,
+    "prompt_sha256": {
+      "512": "7da28c84cc6c44e46f5eaa3b7626bddb321ca690202c61ede0d93dc2465a71a0",
+      "2048": "9da2b0443aa13ded04be02e2766779ef4c6055d67b775b611208b219fd2f392e",
+      "8192": "0e5347ea0cc9d108bdf879434706647e53f5aecbd0e5f076bf2a915382106468",
+      "16384": "86c1bb797c947a2c562f0ed3b37f9f95fd99f43ad3b2c52d18bfafbe984cf331",
+      "32768": "a0b1e285c86656392817a654ff29a5fbb1e9c5b3bcf732579e553cd11a8ac4bc",
+      "65536": "9fd330f204ea73ead1bf0424bc104d845feab5f9b58973fd936b8f42b99cc529",
+      "131072": "f077352c0d4b89071166cc179f19b3bb976e1cae76d75700a2144db4d00e2f88",
+      "262144": "1005601c33e6e90b1376c73101bc3c39679119488f24cf0bd51e69030117c4a9"
+    }
+  },
+  "memory": {
+    "Q4": {
+      "main_GiB": {
+        "CPU": 10.729072265625,
+        "ROCm0": 21.70328125,
+        "ROCm_Host": 0.325625
+      },
+      "draft_GiB": {
+        "ROCm0": 1.355556640625,
+        "ROCm_Host": 0.503232421875
+      },
+      "combined_KV_GiB_by_context": {
+        "18432": 0.4833984375,
+        "34816": 0.9130859375,
+        "67584": 1.7724609375,
+        "133120": 3.4912109375,
+        "264192": 6.9287109375
+      }
+    },
+    "Q8": {
+      "main_GiB": {
+        "ROCm0": 35.093564453125,
+        "ROCm_Host": 20.769267578125
+      },
+      "draft_GiB": {
+        "ROCm0": 1.355556640625,
+        "ROCm_Host": 0.503232421875
+      },
+      "combined_KV_GiB_by_context": {
+        "18432": 0.4833984375,
+        "34816": 0.9130859375,
+        "67584": 1.7724609375,
+        "133120": 3.4912109375,
+        "264192": 6.9287109375
+      }
+    }
+  },
+  "quality": {
+    "public90": {
+      "protocol": "8050S-public90-v1",
+      "parallel": 1,
+      "seed": 8050,
+      "temperature": 0,
+      "thinking": false,
+      "mtp_draft_max": 3,
+      "parameters": [
+        "-t",
+        "8",
+        "-b",
+        "2048",
+        "-ub",
+        "512",
+        "-fa",
+        "on",
+        "-ngl",
+        "999",
+        "-ctk",
+        "f16",
+        "-ctv",
+        "f16",
+        "-lzm",
+        "auto"
+      ],
+      "questions_sha256": "b650b112d886abd752aa2b3dba2e19286c050be4948a5d2ba6aaab513ff32221"
+    },
+    "quality": {
+      "protocol": "8050S-quality-1",
+      "parallel": 1,
+      "seed": 8050,
+      "temperature": 0,
+      "thinking": false,
+      "mtp_draft_max": 3,
+      "parameters": [
+        "-t",
+        "8",
+        "-b",
+        "2048",
+        "-ub",
+        "512",
+        "-fa",
+        "on",
+        "-ngl",
+        "999",
+        "-ctk",
+        "f16",
+        "-ctv",
+        "f16",
+        "-lzm",
+        "auto"
+      ],
+      "questions_sha256": null
+    }
+  },
+  "original_archives": [
+    {
+      "role": "Q4_performance",
+      "sha256": "776566e90dd7ca07bf72ee2274e8d1c5416973ce28b74519e263f5c6f908ce7a"
+    },
+    {
+      "role": "Q8_performance",
+      "sha256": "7d8880c2d274de1d7fc128a7dc530c3c10795aa72234d3bb1cff8771657f48fd"
+    },
+    {
+      "role": "public",
+      "sha256": "2b52e7a2b6e893401f57918b50329643b69185524fef037694d292cc5f061cf5"
+    },
+    {
+      "role": "stress",
+      "sha256": "e824d8fccde9b48aa0701aa5149462d4b7a2b70e8028a78247a4084b9789f244"
+    },
+    {
+      "role": "Q4_control",
+      "sha256": "921656334fabc470407c1d1086cab3b9f8ae506d19df91b78e8888345d75f98d"
+    }
+  ]
+}

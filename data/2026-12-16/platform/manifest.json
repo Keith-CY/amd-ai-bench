@@ -1,0 +1,173 @@
+{
+  "windows_samples": 173,
+  "ubuntu_samples": 173,
+  "ubuntu_groups": 35,
+  "stream_retries": 18,
+  "hardware": {
+    "cpu": "AMD RYZEN AI MAX 390 w/ Radeon 8050S",
+    "os": "Ubuntu 26.04.1 LTS",
+    "kernel": "7.0.0-48-generic",
+    "amd_drm": [
+      {
+        "device": "0x1586",
+        "vendor": "0x1002",
+        "mem_info_vram_total": "103079215104",
+        "mem_info_gtt_total": "16362381312",
+        "power_dpm_force_performance_level": "auto"
+      }
+    ],
+    "governor": "powersave"
+  },
+  "llama": {
+    "args": [
+      "-t",
+      "8",
+      "-b",
+      "2048",
+      "-ub",
+      "512",
+      "-fa",
+      "on",
+      "-ngl",
+      "999",
+      "-ctk",
+      "f16",
+      "-ctv",
+      "f16",
+      "-lzm",
+      "auto"
+    ],
+    "modes": {
+      "plain": [
+        "none",
+        0,
+        0
+      ],
+      "mtp": [
+        "draft-mtp",
+        2,
+        3
+      ],
+      "dflash2": [
+        "draft-dflash2",
+        3,
+        7
+      ]
+    },
+    "context": 18432,
+    "seed": 8050,
+    "temperature": 0,
+    "cache_prompt": false,
+    "log_verbosity": 4,
+    "micro_reps": 0,
+    "check": "main model GPU offload",
+    "ROCm": {
+      "archive": "llama-b13304-bin-ubuntu-rocm-10.0-x64.tar.gz",
+      "sha256": "f627efd630434d4fa9b67c26675ba636c8c0e234da6d0d6818937221c178515c",
+      "release": "b13304",
+      "runtime": {
+        "url": "https://stable.repo.amd.com/rocm/core/tarball/therock-dist-linux-gfx1151-10.0.0.tar.gz",
+        "local_sha256": "4feabd9f2da72352df37f6d714a54847d3fe913c0341fbe2a6542c1164024baf",
+        "bytes": 1794376103,
+        "root": "."
+      },
+      "device": "ROCm0"
+    },
+    "Vulkan": {
+      "archive": "llama-b13304-bin-ubuntu-vulkan-x64.tar.gz",
+      "sha256": "2758f180d2ef525e76e9204e47148f381c5c2640f6a83dcb147ea5c733c6219a",
+      "release": "b13304",
+      "device": "Vulkan0"
+    }
+  },
+  "weights": {
+    "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+    "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+    "sha256": {
+      "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf": "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433",
+      "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+      "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf": "09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6",
+      "MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf": "641fb7844ce537112ac48b6a73d24dc5069eddb206e8a4f9e2fe21511640546c"
+    }
+  },
+  "hip_ep_version": "v0.5.4",
+  "hip_weights": "amd/Qwen4-35B-A3B-fp16-ve-fp16-int4-rtn-gs32",
+  "hip_revision": "ddd740721c058a6cb261f39b37251c7f224fc874",
+  "input_sha256": "5770fe328b34955f6092213dbd0bf9d70f98056fc421bd365a520b9847d1c889",
+  "gpu": {
+    "llama-ROCm-mtp": {
+      "layers": 42,
+      "of": 42
+    },
+    "llama-ROCm-plain": {
+      "layers": 42,
+      "of": 42
+    },
+    "llama-ROCm-dflash2": {
+      "layers": 42,
+      "of": 42
+    },
+    "llama-Vulkan-mtp": {
+      "layers": 42,
+      "of": 42
+    },
+    "llama-Vulkan-plain": {
+      "layers": 42,
+      "of": 42
+    },
+    "llama-Vulkan-dflash2": {
+      "layers": 42,
+      "of": 42
+    }
+  },
+  "clpeak": {
+    "single_precision_compute": {
+      "value": 22.59908,
+      "unit": "TFLOPS"
+    },
+    "half_precision_compute": {
+      "value": 22.37535,
+      "unit": "TFLOPS"
+    },
+    "double_precision_compute": {
+      "value": 0.35535,
+      "unit": "TFLOPS"
+    },
+    "mixed_precision_compute": {
+      "value": 22.35186,
+      "unit": "TFLOPS"
+    },
+    "integer_compute": {
+      "value": 2.27818,
+      "unit": "TOPS"
+    },
+    "integer_compute_int8_dp": {
+      "value": 42.03889,
+      "unit": "TOPS"
+    },
+    "coopmat": {
+      "value": 33.92502,
+      "unit": "TFLOPS"
+    },
+    "global_memory_bandwidth": {
+      "value": 224.5999,
+      "unit": "GB/s"
+    },
+    "local_memory_bandwidth": {
+      "value": 9043.324,
+      "unit": "GB/s"
+    },
+    "image_memory_bandwidth": {
+      "value": 209.5965,
+      "unit": "GB/s"
+    },
+    "transfer_bandwidth": {
+      "value": 117.2711,
+      "unit": "GB/s"
+    }
+  },
+  "source_sha256": [
+    "dbbf8511f98244526ee2dfff56adfce229c2d68d4fa45a6285e756d4a5fcf16f",
+    "921656334fabc470407c1d1086cab3b9f8ae506d19df91b78e8888345d75f98d"
+  ]
+}

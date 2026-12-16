@@ -1,11 +1,10 @@
 """Local-only end-to-end check of the HTTP client and child-process cleanup."""
 import os
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 import llama_windows as llama
-
 
 SERVER = r'''#!/usr/bin/env python3
 import json, os, sys

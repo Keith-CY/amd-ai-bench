@@ -1,0 +1,62 @@
+{
+  "S": {
+    "repo": "salesforce/WikiSQL",
+    "revision": "cffb423077756d04c1bac5bcd45167c86903fbcb",
+    "file": "data.tar.bz2",
+    "urls": [
+      "https://raw.githubusercontent.com/salesforce/WikiSQL/cffb423077756d04c1bac5bcd45167c86903fbcb/data.tar.bz2",
+      "https://raw.githubusercontent.com/salesforce/WikiSQL/master/data.tar.bz2",
+      "https://github.com/salesforce/WikiSQL/raw/cffb423077756d04c1bac5bcd45167c86903fbcb/data.tar.bz2"
+    ],
+    "sha256": "755c728ab188e364575705c8641f3fafd86fb089cb8b08e8c03f01832aae0881",
+    "bytes_cap": 27000000
+  },
+  "P": {
+    "repo": "facebookresearch/cruxeval",
+    "revision": "190faf16d175b5847b0af05d937872b1fb395942",
+    "file": "data/cruxeval.jsonl",
+    "urls": [
+      "https://raw.githubusercontent.com/facebookresearch/cruxeval/190faf16d175b5847b0af05d937872b1fb395942/data/cruxeval.jsonl",
+      "https://raw.githubusercontent.com/facebookresearch/cruxeval/main/data/cruxeval.jsonl",
+      "https://github.com/facebookresearch/cruxeval/raw/190faf16d175b5847b0af05d937872b1fb395942/data/cruxeval.jsonl"
+    ],
+    "sha256": "8368b81047dc5014e4caf5a2f97604eff7644e0ecd7415e3ceeb184bbc2e0c96",
+    "bytes_cap": 1300000
+  },
+  "R": {
+    "repo": "openai/grade-school-math",
+    "revision": "3101c7d5072418e28b9008a6636bde82a006892c",
+    "file": "grade_school_math/data/test.jsonl",
+    "urls": [
+      "https://raw.githubusercontent.com/openai/grade-school-math/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/data/test.jsonl",
+      "https://raw.githubusercontent.com/openai/grade-school-math/master/grade_school_math/data/test.jsonl",
+      "https://github.com/openai/grade-school-math/raw/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/data/test.jsonl"
+    ],
+    "sha256": "3730d312f6e3440559ace48831e51066acaca737f6eabec99bccb9e4b3c39d14",
+    "bytes_cap": 1300000
+  },
+  "I": {
+    "repo": "google-research/google-research",
+    "revision": "70cd6b999d08b56034854e5db1a6fbc1b4853c05",
+    "file": "instruction_following_eval/data/input_data.jsonl",
+    "urls": [
+      "https://raw.githubusercontent.com/google-research/google-research/70cd6b999d08b56034854e5db1a6fbc1b4853c05/instruction_following_eval/data/input_data.jsonl",
+      "https://raw.githubusercontent.com/google-research/google-research/master/instruction_following_eval/data/input_data.jsonl",
+      "https://github.com/google-research/google-research/raw/70cd6b999d08b56034854e5db1a6fbc1b4853c05/instruction_following_eval/data/input_data.jsonl"
+    ],
+    "sha256": "67ffeee0fcb87c317c5b08a2de85557b4a7e96ada6178aa645b4954fe4b53d49",
+    "bytes_cap": 1300000
+  },
+  "L": {
+    "repo": "zai-org/LongBench",
+    "revision": "5e628be450b7e67fb7ae6e201bd6d8f7056f7672",
+    "file": "data.zip",
+    "urls": [
+      "https://huggingface.co/datasets/zai-org/LongBench/resolve/5e628be450b7e67fb7ae6e201bd6d8f7056f7672/data.zip?download=true",
+      "https://huggingface.co/datasets/zai-org/LongBench/resolve/main/data.zip",
+      "https://huggingface.co/datasets/THUDM/LongBench/resolve/main/data.zip?download=true"
+    ],
+    "sha256": "cb45b11a4133c6bc1d6a44b0f8e701335ff1e543195db1103472e575857f7f64",
+    "bytes_cap": 130000000
+  }
+}

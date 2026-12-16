@@ -1,10 +1,20 @@
-﻿3-TPS.cmd · HIP EP 单请求补测
+HIP EP generation rate | 3-TPS.cmd
 
-先等旧测试结束。保留原来的 downloads、Qwen4-AMD-INT4、runtime-3149、results，
-把新版完整解压到 2-All.cmd 所在的目录。双击 3-TPS.cmd 会查看最近一次 HIP 记录。
-如果旧报告只显示 follow_config，无法根据总耗时恢复生成速度。
+Open 3-TPS.cmd in the existing Windows benchmark folder. It reads the most
+recent HIP EP record and can use the cached interpreter, model and runtime.
 
-按 1 回车测 2048 输入、256 输出。按 2 回车再包括 16384 输入、128 输出。
-每组预热一次，正式测三轮。直接回车退出。补测不下载模型或工具。
-结果保存在 Results-8050S-*.zip，查看 summary.txt 和 metrics.csv。
-2-All.cmd 和 5-HIP.cmd 已经采用这套计时方式。要跑全套时无需另做补测。
+Press Enter to exit after reading the record.
+Enter 1 for three measured requests with 2,048 input and 256 output tokens.
+Enter 2 to add three requests with 16,384 input and 128 output tokens.
+The follow-up runs offline. Use 5-HIP.cmd first if the cache is incomplete.
+
+The runner uses fixed synthetic token IDs and excludes each group warm-up.
+TTFT covers input submission through the first visible generated token.
+Decode covers the remaining generated tokens divided by their elapsed time.
+The batch metric counts all sequences. input_to_first_tps includes the first
+generated token and must be interpreted separately from prompt-only prefill.
+Each group reports the median across valid repetitions.
+
+The full HIP EP suite also compares performance before and after 90 consecutive
+requests and measures batches of 1, 2 and 4. Check the reported execution device,
+generated token counts and run status before interpreting the results.

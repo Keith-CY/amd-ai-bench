@@ -1,0 +1,790 @@
+{
+  "protocol": "8050S-public90-v1",
+  "questions_sha256": "b650b112d886abd752aa2b3dba2e19286c050be4948a5d2ba6aaab513ff32221",
+  "datasets": {
+    "S": {
+      "repo": "salesforce/WikiSQL",
+      "revision": "cffb423077756d04c1bac5bcd45167c86903fbcb",
+      "file": "data.tar.bz2",
+      "urls": [
+        "https://raw.githubusercontent.com/salesforce/WikiSQL/cffb423077756d04c1bac5bcd45167c86903fbcb/data.tar.bz2",
+        "https://raw.githubusercontent.com/salesforce/WikiSQL/master/data.tar.bz2",
+        "https://github.com/salesforce/WikiSQL/raw/cffb423077756d04c1bac5bcd45167c86903fbcb/data.tar.bz2"
+      ],
+      "sha256": "755c728ab188e364575705c8641f3fafd86fb089cb8b08e8c03f01832aae0881",
+      "bytes_cap": 27000000
+    },
+    "P": {
+      "repo": "facebookresearch/cruxeval",
+      "revision": "190faf16d175b5847b0af05d937872b1fb395942",
+      "file": "data/cruxeval.jsonl",
+      "urls": [
+        "https://raw.githubusercontent.com/facebookresearch/cruxeval/190faf16d175b5847b0af05d937872b1fb395942/data/cruxeval.jsonl",
+        "https://raw.githubusercontent.com/facebookresearch/cruxeval/main/data/cruxeval.jsonl",
+        "https://github.com/facebookresearch/cruxeval/raw/190faf16d175b5847b0af05d937872b1fb395942/data/cruxeval.jsonl"
+      ],
+      "sha256": "8368b81047dc5014e4caf5a2f97604eff7644e0ecd7415e3ceeb184bbc2e0c96",
+      "bytes_cap": 1300000
+    },
+    "R": {
+      "repo": "openai/grade-school-math",
+      "revision": "3101c7d5072418e28b9008a6636bde82a006892c",
+      "file": "grade_school_math/data/test.jsonl",
+      "urls": [
+        "https://raw.githubusercontent.com/openai/grade-school-math/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/data/test.jsonl",
+        "https://raw.githubusercontent.com/openai/grade-school-math/master/grade_school_math/data/test.jsonl",
+        "https://github.com/openai/grade-school-math/raw/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/data/test.jsonl"
+      ],
+      "sha256": "3730d312f6e3440559ace48831e51066acaca737f6eabec99bccb9e4b3c39d14",
+      "bytes_cap": 1300000
+    },
+    "I": {
+      "repo": "google-research/google-research",
+      "revision": "70cd6b999d08b56034854e5db1a6fbc1b4853c05",
+      "file": "instruction_following_eval/data/input_data.jsonl",
+      "urls": [
+        "https://raw.githubusercontent.com/google-research/google-research/70cd6b999d08b56034854e5db1a6fbc1b4853c05/instruction_following_eval/data/input_data.jsonl",
+        "https://raw.githubusercontent.com/google-research/google-research/master/instruction_following_eval/data/input_data.jsonl",
+        "https://github.com/google-research/google-research/raw/70cd6b999d08b56034854e5db1a6fbc1b4853c05/instruction_following_eval/data/input_data.jsonl"
+      ],
+      "sha256": "67ffeee0fcb87c317c5b08a2de85557b4a7e96ada6178aa645b4954fe4b53d49",
+      "bytes_cap": 1300000
+    },
+    "L": {
+      "repo": "zai-org/LongBench",
+      "revision": "5e628be450b7e67fb7ae6e201bd6d8f7056f7672",
+      "file": "data.zip",
+      "urls": [
+        "https://huggingface.co/datasets/zai-org/LongBench/resolve/5e628be450b7e67fb7ae6e201bd6d8f7056f7672/data.zip?download=true",
+        "https://huggingface.co/datasets/zai-org/LongBench/resolve/main/data.zip",
+        "https://huggingface.co/datasets/THUDM/LongBench/resolve/main/data.zip?download=true"
+      ],
+      "sha256": "cb45b11a4133c6bc1d6a44b0f8e701335ff1e543195db1103472e575857f7f64",
+      "bytes_cap": 130000000
+    }
+  },
+  "selection_seed": 8050,
+  "selection": "P and R: 20 by SHA256 rank of line numbers. S: first 20 valid distinct tables with nonempty results by the same rank. I: fixed 20 keys across ten single-rule types. L: 5 per language by line hash. One-based source lines. See prepare.py.",
+  "samples": [
+    {
+      "id": "P17",
+      "source": "CRUXEval-O",
+      "source_id": "sample_319",
+      "source_line": 320,
+      "question_hash": "d8055863f8a8c3322b545799eb5e62d7d7212fb2135e48d27d5cf0ecca28fcca",
+      "limit": 1024
+    },
+    {
+      "id": "R16",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L821",
+      "source_line": 821,
+      "question_hash": "332ffcdf954b8724fd343dd97e46edaa3a9b0b7a0dcfd2eae9b3208c22059e24",
+      "limit": 1536
+    },
+    {
+      "id": "R07",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L623",
+      "source_line": 623,
+      "question_hash": "388e7463d1fc555bd7bd1844703b97c8a505dbf8210cf526e8c300433d02c526",
+      "limit": 1536
+    },
+    {
+      "id": "R05",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L559",
+      "source_line": 559,
+      "question_hash": "da62fba775c79186dc27f9ab510cead626dc661de3ed4caed32bd65510ac5c0a",
+      "limit": 1536
+    },
+    {
+      "id": "P20",
+      "source": "CRUXEval-O",
+      "source_id": "sample_139",
+      "source_line": 140,
+      "question_hash": "441facdcb6d806fb84dc3bd42e6df88a63520938483886ed8a470bb00c760567",
+      "limit": 1024
+    },
+    {
+      "id": "S14",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L13108/2-18225689-3",
+      "source_line": 13108,
+      "question_hash": "f30521f56184e73e686babaa986a822eeddd93c791ddd061f54660f261780015",
+      "limit": 768
+    },
+    {
+      "id": "S03",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L14122/2-18422338-1",
+      "source_line": 14122,
+      "question_hash": "5fa73c2db83dff15693592043c23679c6dc884dd641b2e73c58d716c4eed2079",
+      "limit": 768
+    },
+    {
+      "id": "R09",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L581",
+      "source_line": 581,
+      "question_hash": "9721417fb2c2cd7829d42aba3862f5c4081c2b01a693de9fce7dd39c3c522185",
+      "limit": 1536
+    },
+    {
+      "id": "S12",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L7594/2-16055163-1",
+      "source_line": 7594,
+      "question_hash": "a7de514bf368df3e6a9379c8d840ba254e6e8623a9a6d5d20619469e44367b36",
+      "limit": 768
+    },
+    {
+      "id": "P02",
+      "source": "CRUXEval-O",
+      "source_id": "sample_612",
+      "source_line": 613,
+      "question_hash": "44bcdb92892acb949e5b39b086562060f1e5fda849bfb08cfa1a9bb465b2cfaf",
+      "limit": 1024
+    },
+    {
+      "id": "R19",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L1268",
+      "source_line": 1268,
+      "question_hash": "fec967fd5f34524c98b31dbde6030e4d8b9f7363eba2c906b17ecec89a341241",
+      "limit": 1536
+    },
+    {
+      "id": "P16",
+      "source": "CRUXEval-O",
+      "source_id": "sample_797",
+      "source_line": 798,
+      "question_hash": "9a0e6f36086b363f895990fded9c2996b7b527b109745d539fe4873fb9f78c84",
+      "limit": 1024
+    },
+    {
+      "id": "I10",
+      "source": "IFEval",
+      "source_id": "key=2314",
+      "source_line": 246,
+      "question_hash": "6aa25ab64deb7d601fff4706487b4d9a531ee565bb19912109943214095046c5",
+      "limit": 2048
+    },
+    {
+      "id": "I15",
+      "source": "IFEval",
+      "source_id": "key=2107",
+      "source_line": 204,
+      "question_hash": "c4eb231ccb39ca6a59d44bf62e2d80f37d73517f37452dfa5adb710148b4ad4d",
+      "limit": 2048
+    },
+    {
+      "id": "S07",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L11632/2-10887379-5",
+      "source_line": 11632,
+      "question_hash": "c7029d02ccfe58b40a1170835c72a23ca800827f1f421fd553f41d8eef2e08b1",
+      "limit": 768
+    },
+    {
+      "id": "R01",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L712",
+      "source_line": 712,
+      "question_hash": "736f87538420b7b99f6d526c2a805724e421abfec0ac60df6b7038ec7526f110",
+      "limit": 1536
+    },
+    {
+      "id": "S17",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L7790/2-1723598-3",
+      "source_line": 7790,
+      "question_hash": "7871a7ced62042314d0b1bac1fc8168590597933ba8186f09b659ddc5511bd38",
+      "limit": 768
+    },
+    {
+      "id": "R18",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L190",
+      "source_line": 190,
+      "question_hash": "d2b8352ec744ea5ac1490b536b747599799272bd98a4288ad8ee392589ecb702",
+      "limit": 1536
+    },
+    {
+      "id": "R20",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L424",
+      "source_line": 424,
+      "question_hash": "06539bb8ddb9a6bc2c8b41d76c1ce1d52f674dc4733006537a24a9ecfdb97ba4",
+      "limit": 1536
+    },
+    {
+      "id": "L01",
+      "source": "LongBench",
+      "source_id": "passage_retrieval_zh/22ef4da965127c1a82a08f8e9c0ec88784ed73843e45f011",
+      "source_line": 130,
+      "question_hash": "9152e756b4fe6e4b1b867a32674012dd7c4e40eb898949464af8a3eaeded13ca",
+      "limit": 256
+    },
+    {
+      "id": "P06",
+      "source": "CRUXEval-O",
+      "source_id": "sample_37",
+      "source_line": 38,
+      "question_hash": "a3f78c6467c852c07751e41e1e10ae1664dc693bfa22899ed5dd54a48b11ee4f",
+      "limit": 1024
+    },
+    {
+      "id": "R02",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L779",
+      "source_line": 779,
+      "question_hash": "0ed83483a38c61a65cef0c97a51e253e7f9c7da4f7f6c355be651087d301320d",
+      "limit": 1536
+    },
+    {
+      "id": "L06",
+      "source": "LongBench",
+      "source_id": "passage_retrieval_en/8b64051664cb901d9bdb2496f545d7eee2afc4104b2cd70e",
+      "source_line": 3,
+      "question_hash": "a9ef07ececee37d7428938e154c041ae0d30ee19b52e980e175f5efd754b46e5",
+      "limit": 256
+    },
+    {
+      "id": "I05",
+      "source": "IFEval",
+      "source_id": "key=3323",
+      "source_line": 442,
+      "question_hash": "051807f949b5a0266ce8edcb32e179b19bdbdddf410ff670c61b2d596b0b728f",
+      "limit": 2048
+    },
+    {
+      "id": "S13",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L3685/1-26920192-5",
+      "source_line": 3685,
+      "question_hash": "66df1274c7a077e1a1be592ee081c17c523e6f2310c09c5f827acfb6601f0c9a",
+      "limit": 768
+    },
+    {
+      "id": "P01",
+      "source": "CRUXEval-O",
+      "source_id": "sample_655",
+      "source_line": 656,
+      "question_hash": "f5ed6f4e1792fa7c772ae150bae783a60518fa3d5cf2769334307273bb4b023c",
+      "limit": 1024
+    },
+    {
+      "id": "L09",
+      "source": "LongBench",
+      "source_id": "passage_retrieval_en/e756006e7a144820a20111c3cb09a7b11fa286a613232f8b",
+      "source_line": 105,
+      "question_hash": "7099a13dbadb1d027c788e764bd959d0af585133258b124a46402a7ec77b583a",
+      "limit": 256
+    },
+    {
+      "id": "S08",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L3124/1-2472711-32",
+      "source_line": 3124,
+      "question_hash": "6e8e6ca0af7de1ebcf84f2203242006ba68a79ea516b6e84bca9637cf6497399",
+      "limit": 768
+    },
+    {
+      "id": "I02",
+      "source": "IFEval",
+      "source_id": "key=1675",
+      "source_line": 132,
+      "question_hash": "35c8ce1cf0842f2a0bce4cc3fb701b1da41557c6490d65ff6fbc0a4238301f28",
+      "limit": 2048
+    },
+    {
+      "id": "S16",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L15704/2-12181447-5",
+      "source_line": 15704,
+      "question_hash": "8b99487f1bd83193f028dc24223c12abc84e75f3bfdf6140750111941f602693",
+      "limit": 768
+    },
+    {
+      "id": "L10",
+      "source": "LongBench",
+      "source_id": "passage_retrieval_en/cebc4e96310c20c62b96dbbb100fef95b59f5f2540d3fc99",
+      "source_line": 17,
+      "question_hash": "d959119b4d6b653102af6e33b65a6764158b58e736a35e82c51e1402d579e780",
+      "limit": 256
+    },
+    {
+      "id": "P05",
+      "source": "CRUXEval-O",
+      "source_id": "sample_338",
+      "source_line": 339,
+      "question_hash": "802cf1456e0c0c70657f1bf7a1eea8ea798ed9897b9ccbc937f1afe43a077bc4",
+      "limit": 1024
+    },
+    {
+      "id": "L02",
+      "source": "LongBench",
+      "source_id": "passage_retrieval_zh/e95ff1d49cd07201f6edc33cb9f794a704bf1545c95c1a3d",
+      "source_line": 40,
+      "question_hash": "3cadf50168761bd07fec3a5bff353ba0daf6614ca7ff434be05babadbcec04ff",
+      "limit": 256
+    },
+    {
+      "id": "P10",
+      "source": "CRUXEval-O",
+      "source_id": "sample_618",
+      "source_line": 619,
+      "question_hash": "edc3e06a9256ff2ce819d0f590e195647e78488040406a9b4876c186cd43abe9",
+      "limit": 1024
+    },
+    {
+      "id": "I09",
+      "source": "IFEval",
+      "source_id": "key=2832",
+      "source_line": 354,
+      "question_hash": "6886f083d529853fc21b80ad2d5e744a6459589b73bef2f3b11004cc81326e8f",
+      "limit": 2048
+    },
+    {
+      "id": "I08",
+      "source": "IFEval",
+      "source_id": "key=1939",
+      "source_line": 177,
+      "question_hash": "1fb90404a05238b5d4118df98ec11b231cbd91cf7fc0ce8dd1ece3c4a83b1ac6",
+      "limit": 2048
+    },
+    {
+      "id": "I01",
+      "source": "IFEval",
+      "source_id": "key=1629",
+      "source_line": 117,
+      "question_hash": "3dd848aa64078f2b251103b3d4d4b8d834afaf5b421f2353d4322df2a26c9285",
+      "limit": 2048
+    },
+    {
+      "id": "P08",
+      "source": "CRUXEval-O",
+      "source_id": "sample_669",
+      "source_line": 670,
+      "question_hash": "c7e578460d4f7ad3ca214874570a75cd3303969703c5ec589de86e2fde9c495a",
+      "limit": 1024
+    },
+    {
+      "id": "P04",
+      "source": "CRUXEval-O",
+      "source_id": "sample_583",
+      "source_line": 584,
+      "question_hash": "8e721f9ce6719ecf0beca180f96b2e36d4a54477eec391196251ac8a91456b64",
+      "limit": 1024
+    },
+    {
+      "id": "R15",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L1215",
+      "source_line": 1215,
+      "question_hash": "0d8a5b22abe3063b93c24c37b6f64d580463e4fdead2b8891f97d06ba0695135",
+      "limit": 1536
+    },
+    {
+      "id": "R17",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L1033",
+      "source_line": 1033,
+      "question_hash": "17acc11ef381343799afd36fac210201b8baf7de8004cebe2d85469e3cb8bb18",
+      "limit": 1536
+    },
+    {
+      "id": "I19",
+      "source": "IFEval",
+      "source_id": "key=1005",
+      "source_line": 3,
+      "question_hash": "cf7ebf6b17d5c09436d7d16a5083dbb9db414aaa8799ded3e9fb187ba4493872",
+      "limit": 2048
+    },
+    {
+      "id": "R03",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L44",
+      "source_line": 44,
+      "question_hash": "cf194e95f2de128adaacfdd8c49d7b09cd9612551fb889247486c9bb41f4b689",
+      "limit": 1536
+    },
+    {
+      "id": "I13",
+      "source": "IFEval",
+      "source_id": "key=1498",
+      "source_line": 91,
+      "question_hash": "e2be718740da0e87cde0e936a1f26a63b81372defca1ab94186d581c0d0e8f53",
+      "limit": 2048
+    },
+    {
+      "id": "I03",
+      "source": "IFEval",
+      "source_id": "key=2790",
+      "source_line": 343,
+      "question_hash": "4efaf940ed9da5c7db6122e27c72d8f52da79fbfe0a8c649933d83000607eab5",
+      "limit": 2048
+    },
+    {
+      "id": "S05",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L14743/2-1280090-4",
+      "source_line": 14743,
+      "question_hash": "495c716ac704acab3c79909b2f5d576b2fb32e1bad76338ae6590afefde4f473",
+      "limit": 768
+    },
+    {
+      "id": "I06",
+      "source": "IFEval",
+      "source_id": "key=1187",
+      "source_line": 36,
+      "question_hash": "5172e0e761c15b1fd90db9643b68ab01f6445c1be3e08428f80fe856c08c1800",
+      "limit": 2048
+    },
+    {
+      "id": "P07",
+      "source": "CRUXEval-O",
+      "source_id": "sample_726",
+      "source_line": 727,
+      "question_hash": "cb78b7c5fe545c4789f39cade3d99761f457fafaf6438251b5879794a26af0c2",
+      "limit": 1024
+    },
+    {
+      "id": "I04",
+      "source": "IFEval",
+      "source_id": "key=3453",
+      "source_line": 475,
+      "question_hash": "e78aae9efb233c3c01ef9a5194d92e11af2a294328a0b1936b9a32cf75e1c890",
+      "limit": 2048
+    },
+    {
+      "id": "P13",
+      "source": "CRUXEval-O",
+      "source_id": "sample_450",
+      "source_line": 451,
+      "question_hash": "19da13b1595009e8cede5e50a2ef86645f8fae615476f790b54c2955965fd578",
+      "limit": 1024
+    },
+    {
+      "id": "R08",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L890",
+      "source_line": 890,
+      "question_hash": "d43c38ad6e01deaff38dfb510552e467dfcb88114220944b41a71425fd637ced",
+      "limit": 1536
+    },
+    {
+      "id": "L04",
+      "source": "LongBench",
+      "source_id": "passage_retrieval_zh/81f1828a73b3f3f77e21f549f8168cfbc65ca215fdcd52ea",
+      "source_line": 171,
+      "question_hash": "5c46003291e95f59dc61667810d98541bd2bd4d9c26343b541022a4c3d527109",
+      "limit": 256
+    },
+    {
+      "id": "S18",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L3782/1-275023-1",
+      "source_line": 3782,
+      "question_hash": "dff511e3e2b7168859cff0226cedbfdb424723133d652bf7be53e82b1fc392ca",
+      "limit": 768
+    },
+    {
+      "id": "I14",
+      "source": "IFEval",
+      "source_id": "key=2142",
+      "source_line": 208,
+      "question_hash": "4cf99b489675124ae452992d9f7f08572c76c1331e50db1bc055e55ac0febd84",
+      "limit": 2048
+    },
+    {
+      "id": "I07",
+      "source": "IFEval",
+      "source_id": "key=1446",
+      "source_line": 85,
+      "question_hash": "ea6d4557071869d349597ba79fc51f7939335f9d9f6171cdee6409adb663dee1",
+      "limit": 2048
+    },
+    {
+      "id": "S19",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L8857/2-17162179-4",
+      "source_line": 8857,
+      "question_hash": "8a6c92a61b3158746a4cc5e806ca4f94bc3d7312f2157160a12f93fd36310549",
+      "limit": 768
+    },
+    {
+      "id": "P19",
+      "source": "CRUXEval-O",
+      "source_id": "sample_539",
+      "source_line": 540,
+      "question_hash": "24c3272903f28e23082a763ca40782a0476850741d1ea65d36708b13e11ea686",
+      "limit": 1024
+    },
+    {
+      "id": "L03",
+      "source": "LongBench",
+      "source_id": "passage_retrieval_zh/e7cdfa63c013ff5574bc872eff927922ff782918a8c97d9e",
+      "source_line": 200,
+      "question_hash": "979fbb87f6e48c99f61ecd7b6dff49af91dc6ccbdcbf7cf4a32405a7ddd60f1e",
+      "limit": 256
+    },
+    {
+      "id": "P03",
+      "source": "CRUXEval-O",
+      "source_id": "sample_753",
+      "source_line": 754,
+      "question_hash": "102ed6450b23c092faa60f2c2fa52c98bece1e1b02a4d2e846e740473a2a94c4",
+      "limit": 1024
+    },
+    {
+      "id": "R13",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L193",
+      "source_line": 193,
+      "question_hash": "9d8d997fcc7d695bea8458c317fe33f47b0f4eb484c4e306ba0fd136308e49e1",
+      "limit": 1536
+    },
+    {
+      "id": "S09",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L10280/2-1169552-5",
+      "source_line": 10280,
+      "question_hash": "abd1b463df081a589057f2eccde2f06ef70cfd598745512b4e8069182fb2221d",
+      "limit": 768
+    },
+    {
+      "id": "I18",
+      "source": "IFEval",
+      "source_id": "key=2485",
+      "source_line": 288,
+      "question_hash": "4d7d272eebd977de69ced278b723c920a8b67fc0a14ce9acc9afd86dfacb91db",
+      "limit": 2048
+    },
+    {
+      "id": "P14",
+      "source": "CRUXEval-O",
+      "source_id": "sample_722",
+      "source_line": 723,
+      "question_hash": "64256f9b10cd1bccbcb72f2f5b9ef2b3112bb40e96c52900a1f66a50c24e22e6",
+      "limit": 1024
+    },
+    {
+      "id": "S10",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L11267/2-10944289-6",
+      "source_line": 11267,
+      "question_hash": "6a6fc224459b3b3b7a829d7084d6a32843e70848ba0a52e3d3d1547e459e66b9",
+      "limit": 768
+    },
+    {
+      "id": "R12",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L479",
+      "source_line": 479,
+      "question_hash": "976464fbfc0edc3f7f83504672a12f4adfb67a1892bcf07e6b1e1550735feac7",
+      "limit": 1536
+    },
+    {
+      "id": "S06",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L5891/2-13991128-1",
+      "source_line": 5891,
+      "question_hash": "c2a7f93a009719ba30cb12e850519a3e46357b2a4b79ab4a38ecd11772fe8017",
+      "limit": 768
+    },
+    {
+      "id": "P11",
+      "source": "CRUXEval-O",
+      "source_id": "sample_535",
+      "source_line": 536,
+      "question_hash": "6b6c191abd0e156a3f75d22295c0be84e8a3c715b45102ebff88227b918b54c1",
+      "limit": 1024
+    },
+    {
+      "id": "I16",
+      "source": "IFEval",
+      "source_id": "key=2350",
+      "source_line": 252,
+      "question_hash": "4c322d2045baeb7ee1b27f621d2809ea8a000c80f8bedb047107a2bd66f44a7f",
+      "limit": 2048
+    },
+    {
+      "id": "I20",
+      "source": "IFEval",
+      "source_id": "key=1372",
+      "source_line": 72,
+      "question_hash": "b108e3f6fb4c5224df8e97454b9c946eb51dacd609beb3a8cd46ea9b52aa1f30",
+      "limit": 2048
+    },
+    {
+      "id": "R04",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L148",
+      "source_line": 148,
+      "question_hash": "3536ad56310f259e580780d026de907521a47048bf43cd135184b1d78a879ed3",
+      "limit": 1536
+    },
+    {
+      "id": "I17",
+      "source": "IFEval",
+      "source_id": "key=2567",
+      "source_line": 299,
+      "question_hash": "9e9b86aee2d6b01f8dc896df0bb6286a0688ebd6d91e339e5eaf64974b969545",
+      "limit": 2048
+    },
+    {
+      "id": "P18",
+      "source": "CRUXEval-O",
+      "source_id": "sample_671",
+      "source_line": 672,
+      "question_hash": "416cb484ea4d9e9b686e9810db006c805d5b2c578388999f1fd69aaaa69950d3",
+      "limit": 1024
+    },
+    {
+      "id": "P15",
+      "source": "CRUXEval-O",
+      "source_id": "sample_507",
+      "source_line": 508,
+      "question_hash": "5e2030c2cb008f4fcfd71686e73d61e56da95a7acb6b41e3e516baf3f82dd8cb",
+      "limit": 1024
+    },
+    {
+      "id": "S15",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L15491/2-12410929-98",
+      "source_line": 15491,
+      "question_hash": "e1ffa1a212a7a1713c990b103e2b5733c62f202bbbc9316b61383a5039e2d1c2",
+      "limit": 768
+    },
+    {
+      "id": "S11",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L7238/2-1598164-4",
+      "source_line": 7238,
+      "question_hash": "13f3ade1736824564b8c610237715e762fef84e5157b14c15274e8ead355a6f3",
+      "limit": 768
+    },
+    {
+      "id": "L07",
+      "source": "LongBench",
+      "source_id": "passage_retrieval_en/c57907e42f244e15eb8010bee58219db030e3d94e1b8152a",
+      "source_line": 70,
+      "question_hash": "edbe986818892b22bf2d507cadb59ad94e16fe34561d00262ffb229567537ad5",
+      "limit": 256
+    },
+    {
+      "id": "R14",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L955",
+      "source_line": 955,
+      "question_hash": "d40d038ab1a548ce4ec77f3c3549f7128c73141d2a1616c93002b3b1bd5d6ba6",
+      "limit": 1536
+    },
+    {
+      "id": "L05",
+      "source": "LongBench",
+      "source_id": "passage_retrieval_zh/11b9c3968a16709a3a493ba00932acd4761574621e343c61",
+      "source_line": 109,
+      "question_hash": "79ab814a7a5c396e568c527baaf7e51ba7906912e39f8a14b402655b7a734122",
+      "limit": 256
+    },
+    {
+      "id": "R06",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L1212",
+      "source_line": 1212,
+      "question_hash": "1c48a8cd03ea27c33aec55850c9d41cce2f319b40fd7f46b16c426c66eb49486",
+      "limit": 1536
+    },
+    {
+      "id": "S04",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L12271/2-17957171-1",
+      "source_line": 12271,
+      "question_hash": "f04bee30d0b5e1b76814f289b9011927751141cf7a245d132cd86ff172e52f79",
+      "limit": 768
+    },
+    {
+      "id": "S02",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L8021/2-16251064-1",
+      "source_line": 8021,
+      "question_hash": "6d6229a7914aff0445055ccd230f7ea720f716482a4ad2bc94d73a19cf3b2f7d",
+      "limit": 768
+    },
+    {
+      "id": "I12",
+      "source": "IFEval",
+      "source_id": "key=1075",
+      "source_line": 12,
+      "question_hash": "eaa884fe78cfb86af89d33fdf5effd81bb0646ae6062e5208314a096600f4fe5",
+      "limit": 2048
+    },
+    {
+      "id": "S20",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L9118/2-17311797-9",
+      "source_line": 9118,
+      "question_hash": "4ae3a18b5c727e06cdbcdb7571f650caa921aa7f8f6d48d100def7f86ca8c8e1",
+      "limit": 768
+    },
+    {
+      "id": "L08",
+      "source": "LongBench",
+      "source_id": "passage_retrieval_en/a429520f0fc7f3258691da42fc113ab418d00310ce5c4ab6",
+      "source_line": 54,
+      "question_hash": "bb628fe9ec68ba2731454662ee13cd58d51ae3d2797b076de50eccbdbe200e1e",
+      "limit": 256
+    },
+    {
+      "id": "P09",
+      "source": "CRUXEval-O",
+      "source_id": "sample_28",
+      "source_line": 29,
+      "question_hash": "f5ddd2b2dd5d02cad521540f2f1ff0f7dd0c1ca5028496c51a5b59d28da9ebba",
+      "limit": 1024
+    },
+    {
+      "id": "R10",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L94",
+      "source_line": 94,
+      "question_hash": "b1da5f4f3436a5cda6a0a65378cdd3cc676ca1f3a5fbb76c67cbb29e75e7bf8f",
+      "limit": 1536
+    },
+    {
+      "id": "P12",
+      "source": "CRUXEval-O",
+      "source_id": "sample_745",
+      "source_line": 746,
+      "question_hash": "de564eadf6c075146f984cfc7d8faaae95e70522102c2f4399120d01fcb86335",
+      "limit": 1024
+    },
+    {
+      "id": "R11",
+      "source": "GSM8K",
+      "source_id": "test.jsonl#L1050",
+      "source_line": 1050,
+      "question_hash": "e277d6441626832085e60a7b74f6707c6a801fbe4ecd03560718678b4af6c96d",
+      "limit": 1536
+    },
+    {
+      "id": "S01",
+      "source": "WikiSQL",
+      "source_id": "test.jsonl#L12451/2-18127126-3",
+      "source_line": 12451,
+      "question_hash": "d67c1b6444eb9500abdcb48ce488a5c540a453484af2350af1556b35f271b0ca",
+      "limit": 768
+    },
+    {
+      "id": "I11",
+      "source": "IFEval",
+      "source_id": "key=2857",
+      "source_line": 358,
+      "question_hash": "38753c5073d588e8013b39d2cfffbd263b0947d07f4b47b0082b7e2d9d9461aa",
+      "limit": 2048
+    }
+  ]
+}
