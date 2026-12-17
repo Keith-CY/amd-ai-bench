@@ -53,8 +53,10 @@ The public set uses 20 WikiSQL queries, 20 CRUXEval-O items, 20 GSM8K problems, 
 - [scores.csv](2026-12-17/quality/scores.csv) includes alternative scoring for Python last-line values and retrieval array values. `exact_p` is the two-sided exact binomial test on discordant pairs. The small sample does not establish a general quality winner or equivalence.
 - [public_manifest.json](2026-12-17/quality/public_manifest.json) records revisions, selection rules, source IDs and hashes. Use [prepare.py](../linux/quality/prepare.py) to build the public questions locally from their upstream sources. The original providers retain their own terms.
 
+## MTP by workload
+
+The [workload study](2026-12-17/workloads/README.md) compares MTP off and on for 16 conversation, writing, code and summary prompts across both quants and three rounds. Decode was faster in 91 of 96 pairs and 86 requests finished earlier with MTP. The study reports weighted acceptance and allows natural stopping. It is separate from the fixed-length context sweep.
+
 ## Verification
 
-Run `python3 -I tools/verify_data.py` from the repository root to check row counts, paired scores, draft arithmetic, per-group rates, input lengths, telemetry alignment and model digests. Offline verification checks the released tables against one another. It does not rerun inference or regrade withheld model answers.
-
-The new [workload protocol](../linux/README.md) uses natural stopping and weighted draft acceptance. Its results are separate from these fixed-length runs.
+Run `python3 -I tools/verify_data.py` from the repository root to check row counts, paired scores, workload medians, draft arithmetic, per-group rates, input lengths, telemetry alignment and model digests. Offline verification checks the released tables against one another. It does not rerun inference or regrade withheld model answers.

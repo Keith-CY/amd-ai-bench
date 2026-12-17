@@ -1,0 +1,91 @@
+{
+  "protocol": "qwen4-workloads-v1",
+  "rounds": 3,
+  "received": 192,
+  "seed": 8050,
+  "temperature": 0,
+  "thinking": false,
+  "ignore_eos": false,
+  "ctx": 40960,
+  "parallel": 1,
+  "cache_prompt": false,
+  "mtp_max": 3,
+  "backend": "ROCm",
+  "args": [
+    "-t",
+    "8",
+    "-b",
+    "2048",
+    "-ub",
+    "512",
+    "-fa",
+    "on",
+    "-ngl",
+    "999",
+    "-ctk",
+    "f16",
+    "-ctv",
+    "f16",
+    "-lzm",
+    "auto"
+  ],
+  "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+  "weights": {
+    "Q4": {
+      "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf": "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433",
+      "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+      "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf": "09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6"
+    },
+    "Q8": {
+      "Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf": "6c05843b3969dfe5cddd363859390cbd3c945442feee71928c03a15ac539ba04",
+      "Q8_0/Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e",
+      "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf": "09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6"
+    }
+  },
+  "source_sha256": {
+    "assets.py": "150395ff923dbf951734610dead191df63a0b5a73c1b1b1b1df2ca060c10ae25",
+    "bench.py": "4e7435bfaab6b4995f638dafcd7ce8b5a0137ea4eb2dcf54a44ffec97e69660f",
+    "inference.py": "0d04a8a4c5fbe77f99caba6e8e6429767c32ad1962edc2c608ff592abf5ffd00",
+    "pins.json": "00ae7d79ea55afafe4b86c96a86912928ffa925e1854e0e18433b11c873bd2fb",
+    "scenarios.py": "39c275f3454a5cf6bfe1a2a7d279586d7569f64d6817661bbf53f95251f4d1c8",
+    "scenario_report.py": "2ce53f2181a6d759e3b9cbce0457424ec76693990cf3f2634e12573a7f3a1f53",
+    "telemetry.py": "010878a0d44df760e8f97ccb2640baeaf03669eaa2d6137853cc349f62371b5c",
+    "tps_check.py": "6350629013e1645e4c7cc02925bf9bc4b0651a3e28a25a0cbc76a914a62e01ae",
+    "workloads.py": "5177cc64308a61d49f2189948c7f163f6b839f91f0db2e12a98fec7ab09f5e70"
+  },
+  "tasks_sha256": "1c669368859afa4d789521bfcd0ccf3783ead07a14e226055d31db38004fad39",
+  "report_date_jst": "2026-12-17",
+  "origin_commit": "825481f29c410f9ef1681740977bae89602beaf7",
+  "archive_sha256": "4a8ecc97e5b91a24938de7a88bc82491c1e652f1f96875d9d68cebd119f3555c",
+  "model": "unsloth/Qwen4-35B-A3B-GGUF",
+  "engine": "llama.cpp",
+  "release": "b13304",
+  "engine_sha256": "f627efd630434d4fa9b67c26675ba636c8c0e234da6d0d6818937221c178515c",
+  "rocm": "10.0.0",
+  "runtime_sha256": "4feabd9f2da72352df37f6d714a54847d3fe913c0341fbe2a6542c1164024baf",
+  "platform": {
+    "cpu": "AMD RYZEN AI MAX 390 w/ Radeon 8050S",
+    "os": "Ubuntu 26.04.1 LTS",
+    "kernel": "7.0.0-48-generic",
+    "governor": "powersave"
+  },
+  "gpu_layers_per_block": 42,
+  "blocks": [
+    "r1-Q4-plain",
+    "r1-Q4-mtp",
+    "r1-Q8-mtp",
+    "r1-Q8-plain",
+    "r2-Q8-plain",
+    "r2-Q8-mtp",
+    "r2-Q4-mtp",
+    "r2-Q4-plain",
+    "r3-Q8-mtp",
+    "r3-Q8-plain",
+    "r3-Q4-plain",
+    "r3-Q4-mtp"
+  ],
+  "api": "/v1/chat/completions",
+  "stream": false,
+  "elapsed_seconds": 3362.0,
+  "scope": "Elapsed time includes setup and warm-ups. The per-request wall times exclude them."
+}

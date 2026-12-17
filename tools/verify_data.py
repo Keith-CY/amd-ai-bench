@@ -116,7 +116,74 @@ def quality():
     print("Quality     180 pairs, 360 grades, 17 score breakdowns")
 
 
+def workloads():
+    """Check the trial matrix and recompute all published pairs and medians."""
+    folder = ROOT / "data/2026-12-17/workloads"
+    info = json.loads((folder / "metadata.json").read_text())
+    runs = read(folder / "requests.csv")
+    pairs = read(folder / "paired.csv")
+    check(len(runs) == info["received"] == 192 and len(pairs) == 96, "workload counts")
+    check(info["weights"] == json.loads((ROOT / "linux/pins.json").read_text()), "workload weights")
+    trials, prompts = {}, {}
+    limits = {"chat": 512, "code": 1024, "writing": 1024, "summary": 768}
+    for r in runs:
+        scene, n = r["id"].split("-")
+        key = (r["quant"], r["id"], r["rep"], r["mode"])
+        check(scene == r["scene"] and n in "1234" and len(n) == 1, key)
+        check(r["quant"] in ("Q4", "Q8") and r["mode"] in ("plain", "mtp"), key)
+        check(r["rep"] in ("1", "2", "3") and key not in trials, key)
+        trials[key] = r
+        spec = (r["input"], r["prompt_sha256"], r["lang"], r["limit"], r["target"])
+        check(prompts.setdefault(r["id"], spec) == spec and int(r["limit"]) == limits[scene], key)
+        check(r["cache_n"] == "0" and 0 < int(r["output"]) <= limits[scene], key)
+        check(r["finish"] in ("stop", "length"), key)
+        check(all(0 < float(r[k]) < math.inf for k in ("wall_s", "prefill_tps", "decode_tps")), key)
+        draft, accepted = int(r["draft_n"]), int(r["accepted"])
+        check(0 <= accepted <= draft and (draft > 0) == (r["mode"] == "mtp"), key)
+        if draft:
+            check(math.isclose(float(r["acceptance_pct"]), 100 * accepted / draft), key)
+        else:
+            check(not r["acceptance_pct"], key)
+    check(len(prompts) == 16 and len({v[1] for v in prompts.values()}) == 16, "unique prompts")
+    seen = set()
+    for p in pairs:
+        key = (p["quant"], p["id"], p["rep"])
+        check(key not in seen, key)
+        seen.add(key)
+        off, on = (trials[key + (mode,)] for mode in ("plain", "mtp"))
+        for r in (off, on):
+            check(all(p[k] == r[k] for k in ("scene", "lang", "target", "input", "limit")), key)
+            for k in ("decode_tps", "wall_s", "finish", "output", "prefill_tps"):
+                check(p[r["mode"] + "_" + k] == r[k], key)
+        check(all(p[k] == on[k] for k in ("accepted", "draft_n", "acceptance_pct")), key)
+        check(math.isclose(float(p["speedup"]), float(on["decode_tps"]) / float(off["decode_tps"])), key)
+        check(math.isclose(float(p["wall_saved_s"]), float(off["wall_s"]) - float(on["wall_s"])), key)
+        check(p["same_answer"] == str(off["response_sha256"] == on["response_sha256"]), key)
+    fields = {"plain_tps": "plain_decode_tps", "mtp_tps": "mtp_decode_tps", "input_median": "input"}
+    for name in ("speedup", "plain_output", "mtp_output", "plain_wall_s", "mtp_wall_s", "wall_saved_s"):
+        fields[name] = name
+    for table, field, n in (("summary", "scene", 12), ("by_prompt", "id", 3)):
+        groups = read(folder / (table + ".csv"))
+        check(len({(g["group"], g["quant"]) for g in groups}) == len(groups) == 96 // n, table)
+        for g in groups:
+            sub = [p for p in pairs if p[field] == g["group"] and p["quant"] == g["quant"]]
+            check(len(sub) == int(g["pairs"]) == n, g["group"])
+            for k, src in fields.items():
+                check(math.isclose(float(g[k]), median(float(p[src]) for p in sub)), (g["group"], k))
+            for k in ("draft_n", "accepted"):
+                check(int(g[k]) == sum(int(p[k]) for p in sub), k)
+            rate = 100 * int(g["accepted"]) / int(g["draft_n"])
+            check(math.isclose(float(g["acceptance_pct"]), rate), "pooled acceptance")
+            matches = [float(p["speedup"]) for p in sub if p["same_answer"] == "True"]
+            check(len(matches) == int(g["same_answer"]), "reply hash matches")
+            check(g["matched_speedup"] == (str(median(matches)) if matches else ""), "matched speedup")
+            for mode in ("plain", "mtp"):
+                check(int(g[mode + "_capped"]) == sum(p[mode + "_finish"] == "length" for p in sub), mode)
+    print("Workloads   16 prompts, 192 requests, 96 pairs, 8 scene summaries")
+
+
 if __name__ == "__main__":
     platform()
     context()
     quality()
+    workloads()
