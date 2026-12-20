@@ -1,0 +1,169 @@
+{
+  "report_date_jst": "2026-12-19",
+  "model": "Qwen3.8-Flash-Next",
+  "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+  "revision": "f5d175de2cf7f720d45d6064019a81fcf056e986",
+  "quantization": "UD-IQ4_XS",
+  "weights": {
+    "Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf": {
+      "bytes": 10946618,
+      "sha256": "93ff23a08e5cd7501f24fa16f5b415d5807d0175e04edd3ed6a7a41b601a4eef"
+    },
+    "Qwen3.8-Flash-Next-UD-IQ4_XS-00002-of-00004.gguf": {
+      "bytes": 49604491008,
+      "sha256": "13d5dc8b93d039e4cfade5a9af7037f10c97f7ec4e53f75bd2e9ae34aae54aeb"
+    },
+    "Qwen3.8-Flash-Next-UD-IQ4_XS-00003-of-00004.gguf": {
+      "bytes": 15256783680,
+      "sha256": "f6b9b5934908a2043732269dd740155d0f921d0763a1dcdd3452246311651f87"
+    },
+    "Qwen3.8-Flash-Next-UD-IQ4_XS-00004-of-00004.gguf": {
+      "bytes": 28800138432,
+      "sha256": "5de8b5dbf89409acc39468decafd4a4a95b13c29d88a14b0356107897829ec36"
+    }
+  },
+  "platform": {
+    "os": "Ubuntu",
+    "cpu": "AMD RYZEN AI MAX 390 w/ Radeon 8050S",
+    "vram_total_gib": 96.0,
+    "kernel": "7.0.0-48-generic"
+  },
+  "engine": "llama.cpp",
+  "release": "b13304",
+  "engine_sha256": "2758f180d2ef525e76e9204e47148f381c5c2640f6a83dcb147ea5c733c6219a",
+  "backend": "vulkan",
+  "device": "Vulkan0",
+  "mtp": false,
+  "seed": 8050,
+  "temperature": 0,
+  "offload": {
+    "layers": 49,
+    "of": 49,
+    "model_buffer_mib": 61534.39
+  },
+  "native_context": 262144,
+  "cache_prompt": false,
+  "stream": true,
+  "ignore_eos": true,
+  "api": "/completion",
+  "repetitions": 3,
+  "warmup": {
+    "input_tokens": 512,
+    "output_tokens": 32
+  },
+  "common_args": [
+    "--alias",
+    "Qwen3.8-Flash-Next",
+    "-dev",
+    "Vulkan0",
+    "-ngl",
+    "999",
+    "-np",
+    "1",
+    "-t",
+    "8",
+    "-b",
+    "2048",
+    "-ub",
+    "512",
+    "-fa",
+    "on",
+    "-ctk",
+    "f16",
+    "-ctv",
+    "f16",
+    "--load-mode",
+    "mmap",
+    "--lazy-mode",
+    "on",
+    "--fit",
+    "off",
+    "--no-context-shift",
+    "--jinja",
+    "--no-mmproj",
+    "--spec-type",
+    "none",
+    "--cache-ram",
+    "0",
+    "--no-cache-prompt",
+    "--no-webui",
+    "--verbosity",
+    "4",
+    "--log-colors",
+    "off"
+  ],
+  "servers": [
+    {
+      "batch": "short",
+      "context_tokens": 18432,
+      "reported_ctx": null,
+      "load_s": 34.65,
+      "timeout_s": 600,
+      "extra_args": []
+    },
+    {
+      "batch": "long",
+      "context_tokens": 34816,
+      "reported_ctx": 34816,
+      "load_s": 33.27,
+      "timeout_s": 43200,
+      "extra_args": []
+    },
+    {
+      "batch": "long",
+      "context_tokens": 67584,
+      "reported_ctx": 67584,
+      "load_s": 33.93,
+      "timeout_s": 43200,
+      "extra_args": []
+    },
+    {
+      "batch": "long",
+      "context_tokens": 133120,
+      "reported_ctx": 133120,
+      "load_s": 34.66,
+      "timeout_s": 43200,
+      "extra_args": []
+    },
+    {
+      "batch": "long",
+      "context_tokens": 264192,
+      "reported_ctx": 264192,
+      "load_s": 35.34,
+      "timeout_s": 43200,
+      "extra_args": [
+        "--rope-scaling",
+        "yarn",
+        "--rope-scale",
+        "1.0078125",
+        "--yarn-orig-ctx",
+        "262144"
+      ]
+    }
+  ],
+  "batches": {
+    "short": {
+      "requests": 9,
+      "memory_samples": 183,
+      "rocm_attempt": "startup_timeout",
+      "runner_sha256": "39cb460c6835759292b829e14dcffc52dcf5ab26981fa822e2a7993f73161c2f",
+      "archive_sha256": "526fd4f53528202ad6fe7e62c91e87b1525678c746664d4cfc0bffd3e8d7bf72",
+      "prompt_ids_sha256": "5770fe328b34955f6092213dbd0bf9d70f98056fc421bd365a520b9847d1c889"
+    },
+    "long": {
+      "requests": 12,
+      "memory_samples": 4929,
+      "rocm_attempt": "startup_timeout",
+      "runner_sha256": "5927321ea5ca7f0293aa47d43c75dc3bffe8d1f1310bf395e3aefa8704abb551",
+      "archive_sha256": "ceb0e5283386ef2f90884b69f3e1ec7adbdf8f2feb2ff80ab1ea3534fa7b2c28",
+      "prompt_ids_sha256": "c1eb83d0385224577c9524e7faa760aac5b1ee50ddef157238a15c1a1e2c8719",
+      "input_sha256": {
+        "512": "7da28c84cc6c44e46f5eaa3b7626bddb321ca690202c61ede0d93dc2465a71a0",
+        "32768": "a0b1e285c86656392817a654ff29a5fbb1e9c5b3bcf732579e553cd11a8ac4bc",
+        "65536": "9fd330f204ea73ead1bf0424bc104d845feab5f9b58973fd936b8f42b99cc529",
+        "131072": "f077352c0d4b89071166cc179f19b3bb976e1cae76d75700a2144db4d00e2f88",
+        "262144": "1005601c33e6e90b1376c73101bc3c39679119488f24cf0bd51e69030117c4a9"
+      }
+    }
+  }
+}

@@ -1,8 +1,10 @@
 # Radeon 8050S inference benchmarks
 
-Single-machine measurements of Qwen4-35B-A3B on an AMD Ryzen AI Max 390 with Radeon 8050S graphics, 128 GB of unified memory and a 96 GiB graphics allocation. The repository contains the Windows v3.1 tools, the Ubuntu runners, and [audited measurement tables](data/README.md). All runners write results locally.
+Single-machine measurements of Qwen4-35B-A3B and Qwen3.8-Flash-Next on an AMD Ryzen AI Max 390 with Radeon 8050S graphics, 128 GB of unified memory and a 96 GiB graphics allocation. The repository contains the Windows v3.1 tools, the Ubuntu runners, and [audited measurement tables](data/README.md). All runners write results locally.
 
 ## What we measured
+
+### Qwen4-35B-A3B
 
 | Experiment | Observed on this system | Evidence |
 | --- | --- | --- |
@@ -13,9 +15,15 @@ Single-machine measurements of Qwen4-35B-A3B on an AMD Ryzen AI Max 390 with Rad
 
 The platform and context sweeps used a fixed synthetic coding task. The workload experiment uses natural stopping with output limits. All 24 MTP code replies reached the 1,024-token ceiling, so the code rates describe sustained generation. The quality sets are small, custom selections. These measurements do not establish parity with another GPU or general accuracy across tasks.
 
+### Qwen3.8-Flash-Next
+
+With UD-IQ4_XS on Vulkan and MTP off, decode fell from **29.28 tokens/s at 512 input tokens** to **20.48 at 262,144**. At the largest size, the median wait for the first token was 15 min 38 s with prompt reuse disabled. All three trials processed the full input and generated 128 tokens in a 264,192-token YaRN window. Both ROCm startup attempts timed out.
+
+[Seven input sizes and measurement protocol](data/2026-12-19/qwen38-flash-next/README.md) · [21 requests](data/2026-12-19/qwen38-flash-next/requests.csv) · [Summary](data/2026-12-19/qwen38-flash-next/summary.csv)
+
 ## Windows
 
-Download the [source ZIP](https://github.com/Keith-CY/radeon-bench/archive/refs/heads/main.zip), extract the entire folder to a writable location and double-click a numbered launcher. The original file names, cache locations and v3.1 protocol are preserved. Run one test at a time on AC power.
+For the Qwen4 suite, download the [source ZIP](https://github.com/Keith-CY/radeon-bench/archive/refs/heads/main.zip), extract the entire folder to a writable location and double-click a numbered launcher. The original file names, cache locations and v3.1 protocol are preserved. Run one test at a time on AC power.
 
 | Launcher | Scope |
 | --- | --- |
@@ -31,7 +39,7 @@ The launcher uses 64-bit Python 3.10+ or a verified portable interpreter. [Windo
 
 ## Ubuntu
 
-Use a regular account with GPU access and Python 3.12+. The runner checks for this CPU and GPU configuration. See [setup, cache reuse and run controls](linux/README.md) before the first download.
+For the Qwen4 suite, use a regular account with GPU access and Python 3.12+. The runner checks for this CPU and GPU configuration. See [setup, cache reuse and run controls](linux/README.md) before the first download.
 
 ~~~sh
 # One-time online setup for the Q4/Q8 runs. Skip if already staged.

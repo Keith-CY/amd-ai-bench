@@ -182,8 +182,89 @@ def workloads():
     print("Workloads   16 prompts, 192 requests, 96 pairs, 8 scene summaries")
 
 
+def flash_next():
+    """Rebuild both Flash-Next batches without inventing labels for shared samples."""
+    folder = ROOT / "data/2026-12-19/qwen38-flash-next"
+    meta = json.loads((folder / "metadata.json").read_text())
+    rows = read(folder / "requests.csv")
+    groups = read(folder / "summary.csv")
+    memory = read(folder / "telemetry.csv")
+    sizes = [512, 2048, 16384, 32768, 65536, 131072, 262144]
+    check([int(g["input_tokens"]) for g in groups] == sizes, "Flash-Next input sweep")
+    check(len(rows) == 21 and len(memory) == 5112, "Flash-Next counts")
+    check(meta["backend"] == "vulkan" and meta["mtp"] is False, "Flash-Next backend")
+    check(meta["cache_prompt"] is False and meta["repetitions"] == 3, "Flash-Next settings")
+    check(meta["native_context"] == 262144 and len(meta["servers"]) == 5, "Flash-Next slots")
+    servers = {s["context_tokens"]: s for s in meta["servers"]}
+    for batch in ("short", "long"):
+        spec = meta["batches"][batch]
+        check(spec["rocm_attempt"] == "startup_timeout", batch)
+        check(sum(r["batch"] == batch for r in rows) == spec["requests"], batch)
+        check(sum(r["batch"] == batch for r in memory) == spec["memory_samples"], batch)
+
+    points = {}
+    labels = set()
+    last = {}
+    for p in memory:
+        batch, n, rep = p["batch"], p["input_tokens"], p["rep"]
+        stamp = float(p["elapsed_s"])
+        check(last.get(batch, -1) < stamp and math.isfinite(stamp), "memory sample order")
+        last[batch] = stamp
+        labels.add((batch, n, rep))
+        points.setdefault((batch, n), []).append(p)
+        for k in ("vram_gib", "gtt_gib", "available_gib", "swap_gib"):
+            check(0 <= float(p[k]) < math.inf, (batch, stamp, k))
+
+    expected = {("short", "", "")}
+    for g in groups:
+        n = int(g["input_tokens"])
+        short = n <= 16384
+        batch = "short" if short else "long"
+        ctx = max(18432, n + 2048)
+        server = servers[ctx]
+        check(g["batch"] == server["batch"] == batch, n)
+        check(server["reported_ctx"] == (None if short else ctx), n)
+        check(int(g["context_tokens"]) == ctx and int(g["repetitions"]) == 3, n)
+        check(int(g["output_tokens"]) == (256 if n == 2048 else 128), n)
+        extended = n == 262144
+        check(g["scaling"] == ("YaRN" if extended else "native"), n)
+        check(float(g["rope_factor"]) == (ctx / 262144 if extended else 1), n)
+        yarn = ["--rope-scaling", "yarn", "--rope-scale", g["rope_factor"], "--yarn-orig-ctx", "262144"]
+        check(server["extra_args"] == (yarn if extended else []), n)
+        trials = [r for r in rows if r["input_tokens"] == str(n)]
+        check(sorted(r["rep"] for r in trials) == ["1", "2", "3"], n)
+        for r in trials:
+            check(all(r[k] == g[k] for k in ("batch", "output_tokens", "context_tokens")), n)
+            observed = (r["prompt_n"], r["predicted_n"], r["cache_n"], r["truncated"])
+            if short:
+                check(observed == ("", "", "", ""), n)
+            else:
+                check(observed == (str(n), g["output_tokens"], "0", "False"), n)
+                expected.add((batch, str(n), r["rep"]))
+            check(0 < float(r["ttft_s"]) < float(r["wall_s"]), (n, r["rep"]))
+
+        for k in ("prefill_tps", "decode_tps", "ttft_s", "wall_s"):
+            values = [float(r[k]) for r in trials]
+            check(all(0 < v < math.inf for v in values), (n, k))
+            for op in (min, median, max):
+                check(round(op(values), 5) == float(g[k + "_" + op.__name__]), (n, k))
+        times = [(float(r["ttft_s"]), float(r["wall_s"])) for r in trials]
+        delay = median(wall - first for first, wall in times)
+        share = median(100 * first / wall for first, wall in times)
+        check(round(delay, 5) == float(g["after_first_token_s_median"]), n)
+        check(round(share, 3) == float(g["ttft_share_pct_median"]), n)
+        scope = "shared_short_run" if short else "per_input_size"
+        check(g["memory_sample_scope"] == scope, n)
+        trace = points[batch, "" if short else str(n)]
+        check(max(float(p["vram_gib"]) for p in trace) == float(g["vram_peak_gib"]), n)
+        check(min(float(p["available_gib"]) for p in trace) == float(g["system_available_min_gib"]), n)
+    check(labels == expected, "Flash-Next telemetry labels")
+    print("Flash-Next  7 input sizes, 21 requests, 5,112 memory samples")
+
+
 if __name__ == "__main__":
     platform()
     context()
     quality()
     workloads()
+    flash_next()

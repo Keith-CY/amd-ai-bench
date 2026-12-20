@@ -38,5 +38,6 @@ Thumbs.db
 !/data/2026-12-16/context/*.csv
 !/data/2026-12-17/quality/*.csv
 !/data/2026-12-17/workloads/*.csv
+!/data/2026-12-19/qwen38-flash-next/*.csv
 /GEEKOM-Workloads.command
 /.ruff_cache/

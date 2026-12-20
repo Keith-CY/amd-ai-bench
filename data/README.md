@@ -57,6 +57,12 @@ The public set uses 20 WikiSQL queries, 20 CRUXEval-O items, 20 GSM8K problems, 
 
 The [workload study](2026-12-17/workloads/README.md) compares MTP off and on for 16 conversation, writing, code and summary prompts across both quants and three rounds. Decode was faster in 91 of 96 pairs and 86 requests finished earlier with MTP. The study reports weighted acceptance and allows natural stopping. It is separate from the fixed-length context sweep.
 
+## Qwen3.8-Flash-Next on Vulkan
+
+The [Flash-Next study](2026-12-19/qwen38-flash-next/README.md) combines two batches of fixed-length requests on Ubuntu. The [seven measured input sizes](2026-12-19/qwen38-flash-next/summary.csv) range from 512 to 262,144 tokens. Each has three trials. The 8K input was skipped. MTP and prompt reuse were disabled. Both ROCm launches timed out before measurement.
+
+The 256K input used a 264,192-token YaRN window and peaked at 69.444 GiB on the device counter. Its median first-token wait was 938.37 seconds. The short batch has a single shared memory trace. The [request records](2026-12-19/qwen38-flash-next/requests.csv) and [relative-time memory samples](2026-12-19/qwen38-flash-next/telemetry.csv) keep the two batches distinct.
+
 ## Verification
 
-Run `python3 -I tools/verify_data.py` from the repository root to check row counts, paired scores, workload medians, draft arithmetic, per-group rates, input lengths, telemetry alignment and model digests. Offline verification checks the released tables against one another. It does not rerun inference or regrade withheld model answers.
+Run `python3 -I tools/verify_data.py` from the repository root to check row counts, paired scores, workload medians, draft arithmetic, per-group rates, input lengths, telemetry alignment, Flash-Next timing ranges and memory peaks, and model digests. Offline verification checks the released tables against one another. It does not rerun inference or regrade withheld model answers.
