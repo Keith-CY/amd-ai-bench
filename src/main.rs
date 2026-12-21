@@ -10,6 +10,7 @@ mod metrics;
 mod openloop;
 mod plot;
 mod quant;
+mod quality;
 mod registry;
 mod report;
 mod runtime;
@@ -95,6 +96,7 @@ struct RunArgs {
     /// rates), conversation (one growing chat with the prefix cache). The standard preset runs
     /// the first three
     /// embed (embedding models, see --embed-models) runs only when named here
+    /// quality (150 graded questions, to compare answers across backends) runs only when named
     #[arg(long, value_delimiter = ',')]
     tests: Vec<String>,
     /// Embedding model ids for `--tests embed`, comma separated. Default: every embedding model
@@ -389,6 +391,9 @@ fn run(a: RunArgs) -> Result<()> {
                     }
                     if wanted("context") {
                         extra("context", workloads::context(&ctx, &tag_of(model_id, backend), a.max_context, &mut records));
+                    }
+                    if a.tests.iter().any(|t| t == "quality") {
+                        extra("quality", quality::run(&ctx, &tag_of(model_id, backend)));
                     }
                     if wanted("sustained") {
                         let secs = if a.preset == Preset::Quick { 180 } else { 600 };

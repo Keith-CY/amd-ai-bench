@@ -32,6 +32,11 @@ code{font:12px ui-monospace,Menlo,monospace}footer{color:var(--ink2);font-size:1
 
 /// Horizontal grouped bars: one group per category, one bar per backend. Missing values leave a gap.
 fn bars(categories: &[String], series: &[(String, Vec<Option<f64>>)], unit: &str) -> String {
+    bars_as(categories, series, unit, &fmt)
+}
+
+/// The same bars with the caller's number format, for values that are counts.
+fn bars_as(categories: &[String], series: &[(String, Vec<Option<f64>>)], unit: &str, fmt: &dyn Fn(f64) -> String) -> String {
     let max = series.iter().flat_map(|(_, v)| v.iter().flatten()).fold(0.0f64, |m, v| m.max(*v));
     if max <= 0.0 {
         return "<p class=sub>No valid measurement.</p>".into();
@@ -298,6 +303,7 @@ pub fn render(doc: &Value) -> String {
     h.push_str(&crate::openloop::section(&cells, &models));
     h.push_str(&crate::conversation::section(&cells, &models));
     h.push_str(&crate::quant::section(&cells));
+    h.push_str(&quality_section(&cells, &models));
 
     let extras: Vec<&Value> = cells.iter().filter(|c| c["sustained"].is_object() || c["llamabench"].is_object()).collect();
     if !extras.is_empty() {
@@ -388,6 +394,93 @@ pub fn render(doc: &Value) -> String {
     h
 }
 
+/// Output-quality check: correct answers per category for each backend, and whether two backends
+/// that ran the same model graded the same questions the same way. Counts only: with about 30
+/// questions per category a percentage would suggest a precision that is not there.
+fn quality_section(cells: &[Value], models: &[String]) -> String {
+    use crate::quality::{agreement, CATEGORIES};
+    if !cells.iter().any(|c| c["quality"].is_object()) {
+        return String::new();
+    }
+    let label = |c: &str| match c {
+        "knowledge" => "Knowledge".to_string(),
+        "maths" => "Maths".into(),
+        "logic" => "Logic".into(),
+        "code" => "Code reading".into(),
+        "tool" => "Tool calls".into(),
+        other => other.to_string(),
+    };
+    let mut h = String::from("<h2>Output quality check</h2><p class=sub>A fixed set of easy questions with one right answer each, asked at temperature 0 with a fixed seed and graded by strict rules. It does not rank models. It shows whether a backend, driver or quantization changes what the same model answers. A gap of one or two questions is not evidence of a difference: one changed token can flip a question.</p><div class=grid>");
+    for m in models {
+        let mine: Vec<&Value> = cells.iter().filter(|c| c["model"] == m.as_str() && c["quality"].is_object()).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        // Cells with any graded reply are charted. A run cut short keeps its counts and gets a badge.
+        let graded: Vec<&Value> = mine.iter().copied().filter(|c| c["quality"]["overall"]["items"].as_u64().is_some_and(|n| n > 0)).collect();
+        let _ = write!(h, "<div class=card><h3>{}: correct answers</h3><p class=sub>Questions answered correctly in each category. Higher is better.</p>", esc(m));
+        let names: Vec<String> = graded.iter().map(|c| backend_name(c["backend"].as_str().unwrap_or(""))).collect();
+        if !graded.is_empty() {
+            let cats: Vec<String> = CATEGORIES.iter().map(|c| label(c)).collect();
+            let series: Vec<(String, Vec<Option<f64>>)> = graded.iter().zip(&names).map(|(c, n)| (n.clone(), CATEGORIES.iter().map(|k| c["quality"]["categories"][k]["correct"].as_f64()).collect())).collect();
+            if names.len() > 1 {
+                h.push_str(&legend(&names));
+            }
+            h.push_str(&bars_as(&cats, &series, "correct", &|v| format!("{v:.0}")));
+            let score = |v: &Value| {
+                let n = |k: &str| v[k].as_u64().unwrap_or(0);
+                let mut s = format!("{}/{}", n("correct"), n("items"));
+                for (k, word) in [("unparseable", "unparseable"), ("request_failed", "failed")] {
+                    if n(k) > 0 {
+                        let _ = write!(s, "<br><span class=sub>{} {word}</span>", n(k));
+                    }
+                }
+                s
+            };
+            let mut rows: Vec<Vec<String>> = CATEGORIES.iter().map(|k| std::iter::once(label(k)).chain(graded.iter().map(|c| score(&c["quality"]["categories"][k]))).collect()).collect();
+            rows.push(std::iter::once("All questions".to_string()).chain(graded.iter().map(|c| score(&c["quality"]["overall"]))).collect());
+            let mut head = vec!["Category"];
+            head.extend(names.iter().map(|s| s.as_str()));
+            let _ = write!(h, "<details open><summary>Table</summary>{}</details>", table(&head, &rows, 1));
+        }
+        for c in &mine {
+            let q = &c["quality"];
+            if q["status"] != "complete" {
+                let _ = write!(h, "<p class=sub>{}: <span class=\"badge c\">{}</span> {}</p>", backend_name(c["backend"].as_str().unwrap_or("")), esc(q["failure"].as_str().unwrap_or("failed")), esc(q["detail"].as_str().unwrap_or("")));
+            }
+        }
+        let complete: Vec<&Value> = graded.iter().copied().filter(|c| c["quality"]["status"] == "complete").collect();
+        for (i, a) in complete.iter().enumerate() {
+            for b in &complete[i + 1..] {
+                let (na, nb) = (backend_name(a["backend"].as_str().unwrap_or("")), backend_name(b["backend"].as_str().unwrap_or("")));
+                let Some(x) = agreement(&a["quality"], &b["quality"]) else {
+                    let _ = write!(h, "<p class=sub>{na} and {nb} ran different question sets, so they are not compared.</p>");
+                    continue;
+                };
+                let (sa, sb) = (a["quality"]["overall"]["correct"].as_i64().unwrap_or(0), b["quality"]["overall"]["correct"].as_i64().unwrap_or(0));
+                let gap = match (sa - sb).abs() {
+                    0 => "The totals are equal.".to_string(),
+                    d @ 1..=2 => format!("The totals are {d} apart, too few to call a difference."),
+                    d => format!("The totals are {d} apart. Rerun before reading this as damage, and look at which questions changed."),
+                };
+                let differing = x.outcome_differs.len();
+                let badge = if differing == 0 { "g" } else { "w" };
+                let ids = if differing == 0 { String::new() } else { format!(" (<code>{}</code>{})", x.outcome_differs.iter().take(12).map(|s| esc(s)).collect::<Vec<_>>().join("</code>, <code>"), if differing > 12 { ", …" } else { "" }) };
+                let _ = write!(
+                    h,
+                    "<p class=sub><span class=\"badge {badge}\">{na} vs {nb}: {differing} of {} questions graded differently</span>{ids}. The reply text differed on {} questions. {gap}</p>",
+                    x.compared, x.text_differs
+                );
+            }
+        }
+        if let Some(set) = mine.iter().find_map(|c| c["quality"]["set"]["sha256"].as_str().map(|s| (c["quality"]["set"]["version"].as_str().unwrap_or(""), s))) {
+            let _ = write!(h, "<p class=sub>Question set {} <code>{}</code>. Replies are stored as hashes only.</p>", esc(set.0), esc(&set.1.chars().take(16).collect::<String>()));
+        }
+        h.push_str("</div>");
+    }
+    h + "</div>"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,7 +496,7 @@ mod tests {
         assert!(html.contains("44.5") && html.contains("out_of_memory") && html.contains("X set to disabled"));
         assert!(html.contains("class=\"rocm\"") && html.contains("4 clients"));
         assert!(!html.contains("<script"));
-        assert!(!html.contains("Embeddings"));
+        assert!(!html.contains("Embeddings") && !html.contains("Output quality check"));
     }
 
     #[test]
@@ -419,5 +512,36 @@ mod tests {
         assert!(html.contains("98%") && html.contains("0.99987") && html.contains("12/12") && html.contains("<code>0123456789ab</code>"));
         assert!(html.contains("sanity_failed") && html.contains("&lt;pairs_ordered&gt;") && html.contains("short ×8: 2 http_&lt;error&gt;"));
         assert!(html.contains("class=\"rocm\"") && !html.contains("class=\"vulkan\"") && !html.contains("<script"));
+    }
+
+    #[test]
+    fn quality_shows_counts_and_agreement() {
+        let quality = |tool: u64, flipped: &str| {
+            let tally = |correct: u64, items: u64| json!({"items": items, "correct": correct, "wrong": items - correct, "unparseable": 0, "request_failed": 0});
+            let mut cats = serde_json::Map::new();
+            for c in crate::quality::CATEGORIES {
+                cats.insert(c.into(), tally(if c == "tool" { tool } else { 29 }, 30));
+            }
+            cats["maths"] = json!({"items": 30, "correct": 29, "wrong": 0, "unparseable": 1, "request_failed": 0});
+            let questions: Vec<Value> = ["a-1", "a-2", "<b>"].iter().map(|id| json!({"id": id, "outcome": if *id == flipped { "wrong" } else { "correct" }, "reply_sha256": format!("{id}{flipped}")})).collect();
+            json!({"status": "complete", "set": {"version": "v1", "sha256": "ab".repeat(32), "items": 150}, "overall": tally(116 + tool, 150), "categories": cats, "questions": questions})
+        };
+        let cell = |backend: &str, q: Value| json!({"model": "m<1>", "backend": backend, "status": "complete", "evidence": {}, "single": {}, "concurrency": {}, "quality": q});
+        let html = render(&json!({"gpu_label": "gpu", "probe": {}, "cells": [cell("rocm", quality(27, "")), cell("vulkan", quality(26, "<b>"))]}));
+        assert!(html.contains("Output quality check") && html.contains("m&lt;1&gt;: correct answers"));
+        assert!(html.contains("<td class=n>27/30</td>") && html.contains("<td class=n>26/30</td>") && html.contains("143/150") && html.contains("1 unparseable"));
+        let section = html.split("Output quality check").nth(1).unwrap().split("<h2>").next().unwrap();
+        assert!(section.contains(">27</text>") && section.contains("ROCm, Tool calls: 27 correct") && !section.contains(">27.0<") && !section.contains('%'), "counts, not decimals");
+        assert!(html.contains("ROCm vs Vulkan: 1 of 3 questions graded differently") && html.contains("<code>&lt;b&gt;</code>") && !html.contains("<b>"));
+        assert!(html.contains("The totals are 1 apart, too few to call a difference."));
+        assert!(html.contains("class=\"rocm\"") && html.contains("class=\"vulkan\"") && !html.contains("<script"));
+
+        let same = render(&json!({"cells": [cell("rocm", quality(27, "")), cell("vulkan", quality(27, ""))], "probe": {}}));
+        assert!(same.contains("badge g\">ROCm vs Vulkan: 0 of 3 questions graded differently") && same.contains("The totals are equal."));
+        let far = render(&json!({"cells": [cell("rocm", quality(27, "")), cell("vulkan", quality(20, ""))], "probe": {}}));
+        assert!(far.contains("The totals are 7 apart. Rerun before reading this as damage"));
+        let broken = json!({"status": "failed", "failure": "request_failures", "detail": "5 requests in a row failed"});
+        let lone = render(&json!({"cells": [cell("rocm", quality(27, "")), cell("vulkan", broken)], "probe": {}}));
+        assert!(lone.contains("badge c\">request_failures") && !lone.contains("graded differently"));
     }
 }

@@ -141,6 +141,10 @@ pub struct ServerParams {
     pub speculation: String,
     pub prompt_cache: bool,
     pub context_shift: bool,
+    /// Pass `--jinja` explicitly, for requests that carry tools. Left out of the identity when
+    /// off, so the digests of cells that never set it are unchanged.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub jinja: bool,
 }
 
 impl Default for ServerParams {
@@ -157,6 +161,7 @@ impl Default for ServerParams {
             speculation: "none".into(),
             prompt_cache: false,
             context_shift: false,
+            jinja: false,
         }
     }
 }
@@ -199,6 +204,9 @@ pub fn server_args(model: &Path, device: &str, port: u16, p: &ServerParams) -> R
     }
     if !p.context_shift {
         a.push("--no-context-shift".into());
+    }
+    if p.jinja {
+        a.push("--jinja".into());
     }
     Ok(a)
 }
@@ -289,6 +297,11 @@ mod tests {
         let a = server_args(Path::new("m.gguf"), "ROCm0", 1234, &p).unwrap();
         let c = a.iter().position(|x| x == "-c").unwrap();
         assert_eq!(a[c + 1], "16384");
-        assert!(a.contains(&"--no-cache-prompt".to_string()));
+        assert!(a.contains(&"--no-cache-prompt".to_string()) && !a.contains(&"--jinja".to_string()));
+        let tools = ServerParams { jinja: true, ..Default::default() };
+        assert!(server_args(Path::new("m.gguf"), "ROCm0", 1234, &tools).unwrap().contains(&"--jinja".to_string()));
+        // The switch is absent from the identity when off, so existing digests do not move.
+        assert!(!serde_json::to_string(&ServerParams::default()).unwrap().contains("jinja"));
+        assert!(serde_json::to_string(&tools).unwrap().contains("\"jinja\":true"));
     }
 }
