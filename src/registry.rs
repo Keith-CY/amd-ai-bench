@@ -52,6 +52,20 @@ struct Engines {
     engines: BTreeMap<String, Engine>,
 }
 
+/// What an embedding model produces and accepts. Read from the GGUF header of the pinned file.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+pub struct EmbeddingSpec {
+    pub dimension: usize,
+    /// Training context of the model.
+    pub context_tokens: u64,
+    /// Longest input the benchmark sends. At most `context_tokens`.
+    pub max_input_tokens: u64,
+    pub pooling: String,
+    /// Task prefix the model card asks for in front of every text. May be empty.
+    #[serde(default)]
+    pub prefix: String,
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct Model {
     pub role: String,
@@ -62,9 +76,15 @@ pub struct Model {
     /// Draft model for speculative decoding. Read once that mode is wired in.
     #[allow(dead_code)]
     pub draft: Option<FileEntry>,
+    /// Present on embedding models only. The chat paths never run these.
+    pub embedding: Option<EmbeddingSpec>,
 }
 
 impl Model {
+    pub fn is_embedding(&self) -> bool {
+        self.role == "embedding"
+    }
+
     pub fn weights_gib(&self) -> f64 {
         self.files.iter().map(|f| f.size).sum::<u64>() as f64 / (1u64 << 30) as f64
     }
@@ -221,6 +241,11 @@ mod tests {
         for (id, m) in models() {
             assert_eq!(m.revision.len(), 40, "{id}");
             assert!(m.files.iter().all(|f| f.sha256.len() == 64 && f.path.is_some()));
+            assert_eq!(m.is_embedding(), m.embedding.is_some(), "{id}");
+            if let Some(e) = &m.embedding {
+                assert!(e.dimension > 0 && e.max_input_tokens >= 512 && e.max_input_tokens <= e.context_tokens, "{id}");
+                assert!(["mean", "cls", "last"].contains(&e.pooling.as_str()), "{id}");
+            }
         }
     }
 

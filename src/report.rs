@@ -124,6 +124,76 @@ fn chart(title: &str, note: &str, unit: &str, cats: &[String], series: &[(String
     )
 }
 
+/// Embedding entries: speed charts per model, then one table with the checks and the placement.
+/// Charts show only entries that completed, which includes passing the sanity check.
+fn embeddings(doc: &Value) -> String {
+    let entries = doc["embeddings"].as_array().cloned().unwrap_or_default();
+    if entries.is_empty() {
+        return String::new();
+    }
+    let mut models: Vec<String> = Vec::new();
+    for e in &entries {
+        let m = e["model"].as_str().unwrap_or("?").to_string();
+        if !models.contains(&m) {
+            models.push(m);
+        }
+    }
+    let mut h = String::from("<h2>Embeddings</h2><p class=sub>Texts per request: 1, 8 or 32, one request at a time. Short texts are about 32 tokens, passages about 256, long texts sit just under the model limit. Token counts come from the server. A backend is timed only after its vectors pass the checks in the table below.</p><div class=grid>");
+    let sizes = ["short", "passage", "long"];
+    let batches = ["1", "8", "32"];
+    for m in &models {
+        let mine: Vec<&Value> = entries.iter().filter(|e| e["model"] == m.as_str() && e["status"] == "complete").collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let cats: Vec<String> = sizes.iter().flat_map(|s| batches.iter().map(move |b| format!("{s} ×{b}"))).collect();
+        let pick = |f: &dyn Fn(&Value) -> Option<f64>| -> Vec<(String, Vec<Option<f64>>)> {
+            mine.iter().map(|e| (backend_name(e["backend"].as_str().unwrap_or("")), sizes.iter().flat_map(|s| batches.iter().map(move |b| (s, b))).map(|(s, b)| f(&e["workloads"][*s]["batches"][*b])).collect())).collect()
+        };
+        let long = mine[0]["workloads"]["long"]["target_tokens"].as_u64().map_or(String::new(), |t| format!(" Long texts: {t} tokens."));
+        h.push_str(&chart(&format!("{m}: input speed"), &format!("Input tokens embedded per second. Higher is better.{long}"), "tokens/s", &cats, &pick(&|v| v["input_tokens_per_second"].as_f64())));
+        h.push_str(&chart(&format!("{m}: texts per second"), "Higher is better.", "texts/s", &cats, &pick(&|v| v["texts_per_second"].as_f64())));
+        h.push_str(&chart(&format!("{m}: time per request"), "Median milliseconds from sending a request to its last byte. Lower is better.", "ms", &cats, &pick(&|v| median(&v["request_latency"]).map(|s| s * 1000.0))));
+    }
+    h.push_str("</div><div class=card>");
+    let num = |v: &Value, places: usize| v.as_f64().map_or("–".into(), |x| format!("{x:.places$}"));
+    let rows: Vec<Vec<String>> = entries
+        .iter()
+        .map(|e| {
+            let (sanity, proof) = (&e["sanity"], &e["evidence"]);
+            let result = if e["status"] == "complete" {
+                "<span class=\"badge g\">checks passed</span>".to_string()
+            } else {
+                format!("<span class=\"badge c\">{}</span>", esc(e["failure"].as_str().unwrap_or("failed")))
+            };
+            let other = doc["embedding_backend_agreement"].as_array().into_iter().flatten().find(|a| a["model"] == e["model"] && a["backends"].as_array().is_some_and(|b| b.contains(&e["backend"])));
+            let bad: Vec<String> = sizes
+                .iter()
+                .flat_map(|s| batches.iter().map(move |b| (s, b)))
+                .flat_map(|(s, b)| e["workloads"][*s]["batches"][*b]["failures"].as_object().into_iter().flatten().map(move |(k, n)| format!("{s} ×{b}: {n} {}", esc(k))))
+                .collect();
+            vec![
+                esc(e["model"].as_str().unwrap_or("")),
+                backend_name(e["backend"].as_str().unwrap_or("")),
+                result,
+                sanity["dimensions_seen"].as_array().map_or("–".into(), |d| d.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ")),
+                num(&sanity["repeat_cosine"], 5),
+                sanity["pairs"]["ordered_fraction"].as_f64().map_or("–".into(), |f| format!("{:.0}%", f * 100.0)),
+                other.map_or("–".into(), |a| num(&a["probe_cosine"], 5)),
+                esc(proof["verdict"].as_str().unwrap_or("–")),
+                match (proof["layers_on_gpu"].as_u64(), proof["layers_total"].as_u64()) { (Some(a), Some(b)) => format!("{a}/{b}"), _ => "–".into() },
+                e["memory"]["vram_used_peak_gib"].as_f64().map_or("–".into(), fmt),
+                if bad.is_empty() { e["failed_requests"].as_u64().map_or("–".into(), |n| n.to_string()) } else { bad.join("<br>") },
+                format!("<code>{}</code>", esc(&sanity["probe_sha256"].as_str().unwrap_or("").chars().take(12).collect::<String>())),
+                esc(e["detail"].as_str().unwrap_or("")),
+            ]
+        })
+        .collect();
+    h.push_str(&table(&["Model", "Backend", "Result", "Dimension", "Same text twice, cosine", "Paraphrases above unrelated", "Cosine to other backend", "Placement", "Layers", "Peak VRAM, GiB", "Failed requests", "Probe vector hash", "Detail"], &rows, 99));
+    h.push_str("<p class=sub>Checks: expected dimension, finite unit-length vectors, the same text embedded twice and inside a batch, and 12 paraphrase pairs scored against 12 unrelated pairs. The hash covers the vector of one fixed sentence rounded to four decimals.</p></div>");
+    h
+}
+
 pub fn render(doc: &Value) -> String {
     let cells = doc["cells"].as_array().cloned().unwrap_or_default();
     let mut models: Vec<String> = Vec::new();
@@ -256,6 +326,8 @@ pub fn render(doc: &Value) -> String {
         h.push_str("</div>");
     }
 
+    h.push_str(&embeddings(doc));
+
     h.push_str("<h2>What the engine actually did</h2><p class=sub>Read from the server log of each cell. A requested setting is not proof of an effective one.</p><div class=card>");
     let rows: Vec<Vec<String>> = cells
         .iter()
@@ -327,5 +399,21 @@ mod tests {
         assert!(html.contains("44.5") && html.contains("out_of_memory") && html.contains("X set to disabled"));
         assert!(html.contains("class=\"rocm\"") && html.contains("4 clients"));
         assert!(!html.contains("<script"));
+        assert!(!html.contains("Embeddings"));
+    }
+
+    #[test]
+    fn renders_embeddings_with_failures_escaped() {
+        let row = |tps: f64| json!({"status": "complete", "input_tokens_per_second": tps, "texts_per_second": tps / 32.0, "request_latency": {"median": 0.004}, "failures": {}});
+        let good = json!({"model": "e<1>", "backend": "rocm", "status": "complete", "failed_requests": 2, "evidence": {"verdict": "full_offload", "layers_on_gpu": 12, "layers_total": 12}, "memory": {"vram_used_peak_gib": 1.5},
+            "sanity": {"dimensions_seen": [768], "repeat_cosine": 1.0, "pairs": {"ordered_fraction": 0.9792}, "probe_sha256": "0123456789abcdef0123"},
+            "workloads": {"short": {"batches": {"1": row(5120.0), "8": {"status": "failed", "failure": "http_error", "failures": {"http_<error>": 2}}}}, "long": {"target_tokens": 2016, "batches": {"32": row(9000.0)}}}});
+        let bad = json!({"model": "e<1>", "backend": "vulkan", "status": "failed", "failure": "sanity_failed", "detail": "failed checks: <pairs_ordered>", "evidence": {}, "workloads": {}, "sanity": {"repeat_cosine": 0.5}});
+        let html = render(&json!({"gpu_label": "g", "cells": [], "probe": {}, "embeddings": [good, bad], "embedding_backend_agreement": [{"model": "e<1>", "backends": ["rocm", "vulkan"], "probe_cosine": 0.99987}]}));
+        assert!(html.contains("<h2>Embeddings</h2>") && html.contains("e&lt;1&gt;: input speed") && !html.contains("e<1>"));
+        assert!(html.contains("5120") && html.contains("short ×1") && html.contains("4.00") && html.contains("Long texts: 2016 tokens."));
+        assert!(html.contains("98%") && html.contains("0.99987") && html.contains("12/12") && html.contains("<code>0123456789ab</code>"));
+        assert!(html.contains("sanity_failed") && html.contains("&lt;pairs_ordered&gt;") && html.contains("short ×8: 2 http_&lt;error&gt;"));
+        assert!(html.contains("class=\"rocm\"") && !html.contains("class=\"vulkan\"") && !html.contains("<script"));
     }
 }

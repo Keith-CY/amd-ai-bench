@@ -2,6 +2,7 @@
 
 mod arena;
 mod client;
+mod embed;
 mod engine;
 mod load;
 mod metrics;
@@ -83,9 +84,16 @@ struct RunArgs {
     #[arg(long)]
     no_concurrency: bool,
     /// Extra tests, comma separated: context (long inputs, cold and cached), sustained (ten-minute
-    /// soak), llamabench (the engine's own benchmark). The standard preset runs all three
+    /// soak), llamabench (the engine's own benchmark). The standard preset runs all three.
+    /// embed (embedding models, see --embed-models) runs only when named here
     #[arg(long, value_delimiter = ',')]
     tests: Vec<String>,
+    /// Embedding model ids for `--tests embed`, comma separated. Default: every embedding model
+    #[arg(long, value_delimiter = ',')]
+    embed_models: Vec<String>,
+    /// With `--tests embed`: skip the chat models and measure embeddings only
+    #[arg(long)]
+    embed_only: bool,
     /// Largest input for the context test, in tokens
     #[arg(long, default_value_t = 32768)]
     max_context: u64,
@@ -319,9 +327,22 @@ fn run(a: RunArgs) -> Result<()> {
     }
     let gpu = sysinfo::gpu_label(&probe);
     let plan = a.preset.plan();
-    let models = if a.models.is_empty() { default_models(&probe, &a.search) } else { a.models.clone() };
+    let embed_wanted = a.tests.iter().any(|t| t == "embed");
+    if a.embed_only && !embed_wanted {
+        bail!("--embed-only needs --tests embed");
+    }
+    let embed_models = if embed_wanted { embed::resolve_models(&a.embed_models)? } else { Vec::new() };
+    let models = if a.embed_only {
+        Vec::new()
+    } else if a.models.is_empty() {
+        default_models(&probe, &a.search)
+    } else {
+        a.models.clone()
+    };
     for m in &models {
-        registry::model(m)?;
+        if registry::model(m)?.is_embedding() {
+            bail!("{m} is an embedding model; run it with --tests embed --embed-models {m}");
+        }
     }
     let run_id = format!("{}-{:04x}", utc_now().replace([':', '-'], ""), std::process::id() & 0xffff);
     let out = a.out.clone().unwrap_or_else(|| engine::home().join("runs").join(&run_id));
@@ -375,7 +396,13 @@ fn run(a: RunArgs) -> Result<()> {
             cells.push(cell);
         }
     }
-    let doc = json!({
+    let embeddings = if embed_wanted {
+        let plan = if a.preset == Preset::Quick { embed::Plan::quick() } else { embed::Plan::standard() };
+        embed::run(&embed::Block { models: &embed_models, backends: &a.backends, search: &a.search, rocm_runtime: a.rocm_runtime.as_deref(), offline: a.offline, gpu: &gpu, logs: &out.join("logs"), plan })
+    } else {
+        Vec::new()
+    };
+    let mut doc = json!({
         "schema": "radeon-bench/result/1",
         "run_id": run_id,
         "tool_version": env!("CARGO_PKG_VERSION"),
@@ -387,6 +414,10 @@ fn run(a: RunArgs) -> Result<()> {
         "energy": {"status": "untested", "reason": "no outlet power meter"},
         "probe": probe,
     });
+    if embed_wanted {
+        doc["embedding_backend_agreement"] = embed::agreement(&embeddings);
+        doc["embeddings"] = json!(embeddings);
+    }
     let mut f = fs::File::create(out.join("requests.jsonl"))?;
     for r in &records {
         writeln!(f, "{}", serde_json::to_string(r)?)?;

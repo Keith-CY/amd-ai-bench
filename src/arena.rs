@@ -50,7 +50,9 @@ pub fn validate(doc: &Value) -> Result<()> {
     let cells = doc["cells"].as_array().filter(|c| !c.is_empty()).context("no cells")?;
     for c in cells {
         let name = format!("{} on {}", c["model"].as_str().unwrap_or("?"), c["backend"].as_str().unwrap_or("?"));
-        registry::model(c["model"].as_str().unwrap_or(""))?;
+        if registry::model(c["model"].as_str().unwrap_or(""))?.is_embedding() {
+            bail!("{name}: an embedding model cannot be a chat cell");
+        }
         if c["status"] == "failed" {
             if c["failure"].as_str().map_or(true, str::is_empty) {
                 bail!("{name}: a failed cell must say why");
