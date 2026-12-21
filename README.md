@@ -58,6 +58,24 @@ bash GEEKOM-Workloads.command user@host
 
 The launcher retrieves the local HTML report and CSV files, verifies the ZIP checksum and stores everything under `~/Downloads/GEEKOM-8050S/`. Running the same command again reconnects or fetches the last result.
 
+## radeon-bench (Rust, in development)
+
+A single binary for AMD Radeon and Ryzen AI systems on Linux. It detects the GPU, fetches and verifies a pinned llama.cpp and model weights, measures ROCm and Vulkan side by side and writes a self-contained HTML report. It has been built and unit-tested on the reference host. Treat its numbers as unreviewed until a release is tagged.
+
+~~~sh
+cargo build --release
+radeon-bench probe                 # firmware, kernel, memory split, GPU, sensors
+radeon-bench models                # pinned models and whether each fits
+radeon-bench run                   # quick preset: about ten minutes per model
+radeon-bench run --preset standard # longer rounds, concurrency to 32, long inputs, soak, llama-bench
+radeon-bench submit <run folder>   # check a run and write submission.json; uploads nothing
+radeon-bench arena <submissions> <site>   # build the static leaderboard
+~~~
+
+All dependencies are pure Rust, so a C compiler is needed only as the linker for build scripts. Downloads use the system `curl`. The ROCm backend needs an extracted ROCm distribution, passed with `--rocm-runtime` or found as a `runtime-*` folder next to a `--search` path. Timing follows the metric definitions of NVIDIA AIPerf 0.15. Each cell records what the engine actually placed on the GPU, and a cell that fails is reported as failed, never rerun on another backend.
+
+[`localbench/`](localbench/README.md) is the earlier Python prototype of the same core. The Rust tool reads its two registry files.
+
 ## Reproduce or audit
 
 The scripts use the Python standard library. No GPU or model downloads are needed for these checks. Run the Unix-specific tests on Linux. The HTTP fixture needs permission to bind a loopback port and the native ABI fixture needs a C compiler on Linux.

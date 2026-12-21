@@ -1,0 +1,25 @@
+{
+  "schema": "hardware-profile/1",
+  "id": "nvidia-cuda",
+  "description": "Template for a single NVIDIA GPU host. Copy it, set memory_gib and a device_match that identifies exactly one card.",
+  "status": "untested: no CUDA host has run this profile",
+  "cpu_match": ".",
+  "threads": 8,
+  "gpu": {
+    "vendor": "nvidia",
+    "device_match": "NVIDIA|GeForce|RTX|Quadro|Tesla",
+    "memory_gib": null,
+    "memory_kind": "dedicated"
+  },
+  "backends": {
+    "cuda": {
+      "build": "cuda-12.8",
+      "requires": []
+    },
+    "vulkan": {
+      "build": "vulkan",
+      "requires": []
+    }
+  },
+  "telemetry": "nvidia-smi"
+}

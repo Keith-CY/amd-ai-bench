@@ -1,0 +1,15 @@
+# The arena site is built on the arena-data branch. Rebuild it when the tool that renders it changes.
+name: arena-rebuild
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "Cargo.toml", "Cargo.lock", "localbench/*.json"]
+permissions:
+  actions: write
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh workflow run arena.yml --repo "$GITHUB_REPOSITORY" --ref arena-data
+        env:
+          GH_TOKEN: ${{ github.token }}

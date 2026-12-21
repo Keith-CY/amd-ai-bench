@@ -1,0 +1,56 @@
+{
+  "schema": "engine-registry/1",
+  "engines": {
+    "llama.cpp-b13304": {
+      "project": "ggml-org/llama.cpp",
+      "source_tag": "b13304",
+      "server": "llama-server",
+      "builds": {
+        "rocm": {
+          "name": "llama-b13304-bin-ubuntu-rocm-10.0-x64.tar.gz",
+          "size": 444121984,
+          "sha256": "f627efd630434d4fa9b67c26675ba636c8c0e234da6d0d6818937221c178515c",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13304/llama-b13304-bin-ubuntu-rocm-10.0-x64.tar.gz",
+          "device_prefix": "ROCm"
+        },
+        "vulkan": {
+          "name": "llama-b13304-bin-ubuntu-vulkan-x64.tar.gz",
+          "size": 28818510,
+          "sha256": "2758f180d2ef525e76e9204e47148f381c5c2640f6a83dcb147ea5c733c6219a",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13304/llama-b13304-bin-ubuntu-vulkan-x64.tar.gz",
+          "device_prefix": "Vulkan"
+        },
+        "cuda-12.8": {
+          "name": "llama-b13304-bin-ubuntu-cuda-12.8-x64.tar.gz",
+          "size": 241569408,
+          "sha256": "4608f69e25a100abf69f96a44d44cbf5adb0fc35ff8af2608d1a48ca75211772",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13304/llama-b13304-bin-ubuntu-cuda-12.8-x64.tar.gz",
+          "device_prefix": "CUDA",
+          "runtime_archives": [
+            {
+              "name": "cudart-llama-b13304-bin-ubuntu-cuda-12.8-x64.tar.gz",
+              "size": 594379494,
+              "sha256": "31cce14f8f3aa2f7dc7132718cb456acb3845d3e9771482847c13b0c452c5590",
+              "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13304/cudart-llama-b13304-bin-ubuntu-cuda-12.8-x64.tar.gz"
+            }
+          ]
+        },
+        "cuda-13.5": {
+          "name": "llama-b13304-bin-ubuntu-cuda-13.5-x64.tar.gz",
+          "size": 226504683,
+          "sha256": "2c38d1d5f6b21afb0bf26c286095a8f8d84a710428bc82cbe9fcb2de4505a025",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13304/llama-b13304-bin-ubuntu-cuda-13.5-x64.tar.gz",
+          "device_prefix": "CUDA",
+          "runtime_archives": [
+            {
+              "name": "cudart-llama-b13304-bin-ubuntu-cuda-13.5-x64.tar.gz",
+              "size": 444078940,
+              "sha256": "d88f2cd9e3fe1bfe83d6143d815e99de7f78ec279448549f3cdf1842d6486182",
+              "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13304/cudart-llama-b13304-bin-ubuntu-cuda-13.5-x64.tar.gz"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

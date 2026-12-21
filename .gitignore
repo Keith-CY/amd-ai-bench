@@ -41,3 +41,6 @@ Thumbs.db
 !/data/2026-12-19/qwen38-flash-next/*.csv
 /GEEKOM-Workloads.command
 /.ruff_cache/
+
+# Rust build output
+/target/

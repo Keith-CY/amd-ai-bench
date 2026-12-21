@@ -1,0 +1,28 @@
+{
+  "schema": "hardware-profile/1",
+  "id": "radeon-8050s-96g",
+  "description": "Ryzen AI Max 390 with Radeon 8050S, 128 GB unified memory, 96 GiB graphics allocation. Reference host of the published runs.",
+  "status": "measured",
+  "cpu_match": "Ryzen AI MAX.*\\b390\\b",
+  "threads": 8,
+  "gpu": {
+    "vendor": "amd",
+    "device_match": "8050\\s*S|\\bgfx1151\\b|RADV STRIX_HALO",
+    "memory_gib": 96,
+    "memory_kind": "unified memory, fixed graphics allocation"
+  },
+  "backends": {
+    "rocm": {
+      "build": "rocm",
+      "requires": [
+        "/dev/kfd"
+      ],
+      "runtime": "therock-dist-linux-gfx1151-10.0.0"
+    },
+    "vulkan": {
+      "build": "vulkan",
+      "requires": []
+    }
+  },
+  "telemetry": "amd-sysfs"
+}

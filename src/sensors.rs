@@ -1,0 +1,118 @@
+//! AMD device counters as a time series. Read-only; changes no power setting.
+//!
+//! The amdgpu power reading on an APU is package power, not GPU power and not outlet power.
+
+use serde_json::{json, Map, Value};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+fn read_int(path: &PathBuf) -> Option<i64> {
+    fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// (name with unit, file) for every counter this host exposes.
+pub fn sources() -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let dev = entry.path().join("device");
+        let is_card = name.strip_prefix("card").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        if !is_card || fs::read_to_string(dev.join("vendor")).map(|v| v.trim() != "0x1002").unwrap_or(true) {
+            continue;
+        }
+        for (file, key) in [("mem_info_vram_used", "vram_used_bytes"), ("mem_info_gtt_used", "gtt_used_bytes"), ("gpu_busy_percent", "gpu_busy_percent")] {
+            if dev.join(file).is_file() {
+                out.push((key.to_string(), dev.join(file)));
+            }
+        }
+    }
+    for entry in fs::read_dir("/sys/class/hwmon").into_iter().flatten().flatten() {
+        let chip = fs::read_to_string(entry.path().join("name")).unwrap_or_default().trim().to_string();
+        let wanted: &[(&str, &str)] = match chip.as_str() {
+            "amdgpu" => &[("power1_average", "soc_power_uw"), ("temp1_input", "gpu_temp_mc"), ("freq1_input", "gpu_clock_hz")],
+            "k10temp" => &[("temp1_input", "cpu_temp_mc")],
+            _ => &[],
+        };
+        for (file, key) in wanted {
+            if entry.path().join(file).is_file() {
+                out.push((key.to_string(), entry.path().join(file)));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn sample(sources: &[(String, PathBuf)], t: f64) -> Value {
+    let mut row = Map::new();
+    row.insert("t".into(), json!((t * 1000.0).round() / 1000.0));
+    for (key, path) in sources {
+        if let Some(v) = read_int(path) {
+            row.insert(key.clone(), json!(v));
+        }
+    }
+    if let Ok(text) = fs::read_to_string("/proc/meminfo") {
+        for line in text.lines() {
+            let mut parts = line.split_whitespace();
+            if let (Some(k), Some(v)) = (parts.next(), parts.next().and_then(|v| v.parse::<i64>().ok())) {
+                if matches!(k, "MemAvailable:" | "SwapFree:") {
+                    row.insert(format!("{}_bytes", k.trim_end_matches(':').to_lowercase()), json!(v * 1024));
+                }
+            }
+        }
+    }
+    Value::Object(row)
+}
+
+pub struct Recorder {
+    stop: Arc<AtomicBool>,
+    rows: Arc<Mutex<Vec<Value>>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Sample every `interval` until `finish` is called.
+pub fn record(interval: Duration) -> Recorder {
+    let stop = Arc::new(AtomicBool::new(false));
+    let rows = Arc::new(Mutex::new(Vec::new()));
+    let (s, r) = (stop.clone(), rows.clone());
+    let handle = std::thread::spawn(move || {
+        let (src, origin) = (sources(), Instant::now());
+        while !s.load(Ordering::Relaxed) {
+            r.lock().unwrap().push(sample(&src, origin.elapsed().as_secs_f64()));
+            std::thread::sleep(interval);
+        }
+    });
+    Recorder { stop, rows, handle: Some(handle) }
+}
+
+impl Recorder {
+    pub fn finish(mut self) -> Vec<Value> {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+        std::mem::take(&mut *self.rows.lock().unwrap())
+    }
+}
+
+/// Extremes over a recording. Sampled, so short spikes can be missed.
+pub fn extremes(rows: &[Value]) -> Value {
+    let pick = |key: &str, max: bool| {
+        let it = rows.iter().filter_map(|r| r[key].as_f64());
+        if max { it.fold(None, |m: Option<f64>, v| Some(m.map_or(v, |x| x.max(v)))) } else { it.fold(None, |m: Option<f64>, v| Some(m.map_or(v, |x| x.min(v)))) }
+    };
+    let gib = |v: Option<f64>| v.map(|b| (b / (1u64 << 30) as f64 * 100.0).round() / 100.0);
+    json!({
+        "samples": rows.len(),
+        "vram_used_peak_gib": gib(pick("vram_used_bytes", true)),
+        "gtt_used_peak_gib": gib(pick("gtt_used_bytes", true)),
+        "mem_available_min_gib": gib(pick("memavailable_bytes", false)),
+        "swap_free_min_gib": gib(pick("swapfree_bytes", false)),
+        "soc_power_peak_w": pick("soc_power_uw", true).map(|v| (v / 1e5).round() / 10.0),
+        "gpu_temp_peak_c": pick("gpu_temp_mc", true).map(|v| v / 1000.0),
+        "cpu_temp_peak_c": pick("cpu_temp_mc", true).map(|v| v / 1000.0),
+    })
+}

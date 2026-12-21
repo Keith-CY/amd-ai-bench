@@ -1,0 +1,331 @@
+//! Self-contained HTML report built from result.json. No scripts, no external assets.
+//!
+//! Backends keep a fixed colour wherever they appear: ROCm is series 1, Vulkan is series 2.
+//! Every chart has a table view, value labels in text ink and a native hover title per bar.
+
+use serde_json::Value;
+use std::fmt::Write;
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn fmt(v: f64) -> String {
+    if v >= 100.0 { format!("{v:.0}") } else if v >= 10.0 { format!("{v:.1}") } else { format!("{v:.2}") }
+}
+
+pub const CSS: &str = r#"
+:root{--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--rule:#e4e4e4;--s-rocm:#257de0;--s-vulkan:#f47230;--warn:#fbb315;--crit:#dc3c3d;--good:#0aac23}
+@media(prefers-color-scheme:dark){:root{--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--rule:#333;--s-rocm:#338ced;--s-vulkan:#e76624}}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI","Noto Sans CJK SC",sans-serif}
+main{max-width:980px;margin:0 auto;padding:28px 18px 60px}h1{font-size:26px;margin:0 0 4px;text-wrap:balance}h2{font-size:18px;margin:34px 0 10px}h3{font-size:15px;margin:0 0 2px}
+.sub{color:var(--ink2);margin:0}.card{background:var(--surface);border:1px solid var(--rule);border-radius:10px;padding:16px 18px;margin:12px 0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.tile b{display:block;font-size:30px;line-height:1.15;font-variant-numeric:tabular-nums}.tile span{color:var(--ink2);font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px}svg{display:block;width:100%;height:auto}svg text{fill:var(--ink);font-size:12px;font-variant-numeric:tabular-nums}svg .t2{fill:var(--ink2)}
+.legend{display:flex;gap:16px;color:var(--ink2);font-size:13px;margin:4px 0 8px}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.rocm{fill:var(--s-rocm);background:var(--s-rocm)}.vulkan{fill:var(--s-vulkan);background:var(--s-vulkan)}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:5px 10px 5px 0;border-bottom:1px solid var(--rule);vertical-align:top}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+details{margin-top:8px}summary{cursor:pointer;color:var(--ink2);font-size:13px}.wrap{overflow-x:auto}
+.badge{display:inline-block;white-space:nowrap;border-radius:999px;padding:1px 9px;font-size:12px;border:1px solid var(--rule)}.badge.w::before{content:"▲ ";color:var(--warn)}.badge.c::before{content:"✕ ";color:var(--crit)}.badge.g::before{content:"✓ ";color:var(--good)}
+code{font:12px ui-monospace,Menlo,monospace}footer{color:var(--ink2);font-size:13px;margin-top:30px}
+"#;
+
+/// Horizontal grouped bars: one group per category, one bar per backend. Missing values leave a gap.
+fn bars(categories: &[String], series: &[(String, Vec<Option<f64>>)], unit: &str) -> String {
+    let max = series.iter().flat_map(|(_, v)| v.iter().flatten()).fold(0.0f64, |m, v| m.max(*v));
+    if max <= 0.0 {
+        return "<p class=sub>No valid measurement.</p>".into();
+    }
+    let (left, right, bar, gap, pad) = (92.0, 70.0, 16.0, 2.0, 14.0);
+    let width = 460.0;
+    let group = series.len() as f64 * (bar + gap) - gap;
+    let height = categories.len() as f64 * (group + pad) + 4.0;
+    let scale = (width - left - right) / max;
+    let mut s = format!("<svg viewBox=\"0 0 {width} {height}\" role=\"img\">");
+    for (ci, cat) in categories.iter().enumerate() {
+        let y0 = ci as f64 * (group + pad) + 2.0;
+        let _ = write!(s, "<text class=\"t2\" x=\"{}\" y=\"{}\" text-anchor=\"end\">{}</text>", left - 10.0, y0 + group / 2.0 + 4.0, esc(cat));
+        for (si, (name, values)) in series.iter().enumerate() {
+            let Some(v) = values.get(ci).copied().flatten() else { continue };
+            let y = y0 + si as f64 * (bar + gap);
+            let w = (v * scale).max(1.0);
+            let r = 4.0f64.min(w / 2.0);
+            // Square at the baseline, rounded at the data end.
+            let _ = write!(
+                s,
+                "<path class=\"{cls}\" d=\"M{left},{y} h{h} a{r},{r} 0 0 1 {r},{r} v{v2} a{r},{r} 0 0 1 -{r},{r} h-{h} z\"><title>{t}</title></path><text x=\"{tx}\" y=\"{ty}\">{label}</text>",
+                cls = esc(&name.to_lowercase()),
+                h = w - r,
+                v2 = bar - 2.0 * r,
+                t = esc(&format!("{name}, {cat}: {} {unit}", fmt(v))),
+                tx = left + w + 6.0,
+                ty = y + bar / 2.0 + 4.0,
+                label = fmt(v),
+            );
+        }
+    }
+    s.push_str("</svg>");
+    s
+}
+
+fn legend(names: &[String]) -> String {
+    let mut s = String::from("<div class=legend>");
+    for n in names {
+        let _ = write!(s, "<span><i class=\"{}\"></i>{}</span>", esc(&n.to_lowercase()), esc(n));
+    }
+    s + "</div>"
+}
+
+fn table(head: &[&str], rows: &[Vec<String>], numeric_from: usize) -> String {
+    let mut s = String::from("<div class=wrap><table><tr>");
+    for (i, h) in head.iter().enumerate() {
+        let _ = write!(s, "<th{}>{}</th>", if i >= numeric_from { " class=n" } else { "" }, esc(h));
+    }
+    s.push_str("</tr>");
+    for row in rows {
+        s.push_str("<tr>");
+        for (i, c) in row.iter().enumerate() {
+            let _ = write!(s, "<td{}>{}</td>", if i >= numeric_from { " class=n" } else { "" }, c);
+        }
+        s.push_str("</tr>");
+    }
+    s + "</table></div>"
+}
+
+fn median(v: &Value) -> Option<f64> {
+    v["median"].as_f64()
+}
+
+fn backend_name(b: &str) -> String {
+    match b {
+        "rocm" => "ROCm".into(),
+        "vulkan" => "Vulkan".into(),
+        other => other.to_string(),
+    }
+}
+
+/// One chart card: grouped bars, legend and the same numbers as a table.
+fn chart(title: &str, note: &str, unit: &str, cats: &[String], series: &[(String, Vec<Option<f64>>)]) -> String {
+    let names: Vec<String> = series.iter().map(|s| s.0.clone()).collect();
+    let mut head = vec!["Request"];
+    head.extend(names.iter().map(|s| s.as_str()));
+    let rows: Vec<Vec<String>> = cats
+        .iter()
+        .enumerate()
+        .map(|(i, c)| std::iter::once(esc(c)).chain(series.iter().map(|s| s.1.get(i).copied().flatten().map_or("–".into(), fmt))).collect())
+        .collect();
+    format!(
+        "<div class=card><h3>{}</h3><p class=sub>{}</p>{}{}<details><summary>Table</summary>{}</details></div>",
+        esc(title),
+        esc(note),
+        if names.len() > 1 { legend(&names) } else { String::new() },
+        bars(cats, series, unit),
+        table(&head, &rows, 1)
+    )
+}
+
+pub fn render(doc: &Value) -> String {
+    let cells = doc["cells"].as_array().cloned().unwrap_or_default();
+    let mut models: Vec<String> = Vec::new();
+    for c in &cells {
+        let m = c["model"].as_str().unwrap_or("?").to_string();
+        if !models.contains(&m) {
+            models.push(m);
+        }
+    }
+    let gpu = doc["gpu_label"].as_str().unwrap_or("AMD GPU");
+    let mut h = format!("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>{} · radeon-bench</title><style>{CSS}</style><main>", esc(gpu));
+    let _ = write!(
+        h,
+        "<h1>{}</h1><p class=sub>{} · {} preset · llama.cpp {} · radeon-bench {} · run <code>{}</code></p>",
+        esc(gpu),
+        esc(doc["started_utc"].as_str().unwrap_or("")),
+        esc(doc["preset"].as_str().unwrap_or("")),
+        esc(doc["engine_tag"].as_str().unwrap_or("")),
+        esc(doc["tool_version"].as_str().unwrap_or("")),
+        esc(doc["run_id"].as_str().unwrap_or(""))
+    );
+
+    // Headline tiles: the fastest valid backend per model at the 2,048 / 256 request.
+    h.push_str("<div class=tiles>");
+    for m in &models {
+        let best = cells
+            .iter()
+            .filter(|c| c["model"] == m.as_str())
+            .filter_map(|c| Some((median(&c["single"]["2048/256"]["output_token_throughput_per_user"])?, c)))
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((tps, c)) = best {
+            let ttft = median(&c["single"]["2048/256"]["time_to_first_token"]).map_or("–".into(), fmt);
+            let _ = write!(
+                h,
+                "<div class=\"card tile\"><span>{}</span><b>{} <small style=\"font-size:14px;font-weight:400\">tokens/s</small></b><span>{} · first token after {} s · 2,048 in / 256 out</span></div>",
+                esc(m),
+                fmt(tps),
+                backend_name(c["backend"].as_str().unwrap_or("")),
+                ttft
+            );
+        }
+    }
+    h.push_str("</div>");
+
+    h.push_str("<h2>One user</h2><p class=sub>Fixed-length requests, one at a time, prompt cache off. Median of the valid repetitions. Input counts include the chat template.</p><div class=grid>");
+    for m in &models {
+        let mine: Vec<&Value> = cells.iter().filter(|c| c["model"] == m.as_str()).collect();
+        let mut tiers: Vec<String> = Vec::new();
+        for c in &mine {
+            for k in c["single"].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
+                if !tiers.contains(&k) {
+                    tiers.push(k);
+                }
+            }
+        }
+        tiers.sort_by_key(|t| t.split('/').map(|x| x.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>());
+        let pick = |field: &str| -> Vec<(String, Vec<Option<f64>>)> {
+            mine.iter().map(|c| (backend_name(c["backend"].as_str().unwrap_or("")), tiers.iter().map(|t| median(&c["single"][t][field])).collect())).collect()
+        };
+        h.push_str(&chart(&format!("{m}: generation speed"), "Tokens per second after the first token. Higher is better.", "tokens/s", &tiers, &pick("output_token_throughput_per_user")));
+        h.push_str(&chart(&format!("{m}: wait for the first token"), "Seconds from sending the request. Lower is better.", "s", &tiers, &pick("time_to_first_token")));
+    }
+    h.push_str("</div>");
+
+    if cells.iter().any(|c| c["concurrency"].as_object().is_some_and(|o| !o.is_empty())) {
+        h.push_str("<h2>Several users at once</h2><p class=sub>Each client sends its next 2,048 / 256 request as soon as the last one finishes. One server slot per client.</p><div class=grid>");
+        for m in &models {
+            let mine: Vec<&Value> = cells.iter().filter(|c| c["model"] == m.as_str()).collect();
+            let mut levels: Vec<u64> = mine.iter().flat_map(|c| c["concurrency"].as_object().map(|o| o.keys().filter_map(|k| k.parse().ok()).collect::<Vec<u64>>()).unwrap_or_default()).collect();
+            levels.sort();
+            levels.dedup();
+            let cats: Vec<String> = levels.iter().map(|l| format!("{l} client{}", if *l == 1 { "" } else { "s" })).collect();
+            let pick = |f: &dyn Fn(&Value) -> Option<f64>| -> Vec<(String, Vec<Option<f64>>)> {
+                mine.iter().map(|c| (backend_name(c["backend"].as_str().unwrap_or("")), levels.iter().map(|l| f(&c["concurrency"][l.to_string()])).collect())).collect()
+            };
+            h.push_str(&chart(&format!("{m}: total output"), "Tokens per second summed over all clients. Higher is better.", "tokens/s", &cats, &pick(&|v| v["aggregate"]["output_token_throughput"].as_f64())));
+            h.push_str(&chart(&format!("{m}: speed each user sees"), "Median tokens per second per client. Higher is better.", "tokens/s", &cats, &pick(&|v| median(&v["aggregate"]["output_token_throughput_per_user"]))));
+        }
+        h.push_str("</div>");
+    }
+
+    if cells.iter().any(|c| c["context"]["status"] == "complete") {
+        h.push_str("<h2>Long inputs</h2><p class=sub>Seconds until the first token for one request of the given input size. Cold prefills the whole input; cached repeats it with the prefix cache on, which is what a follow-up question costs.</p><div class=grid>");
+        for m in &models {
+            let mine: Vec<&Value> = cells.iter().filter(|c| c["model"] == m.as_str() && c["context"]["status"] == "complete").collect();
+            let mut sizes: Vec<u64> = mine.iter().flat_map(|c| c["context"]["sizes"].as_object().map(|o| o.keys().filter_map(|k| k.parse().ok()).collect::<Vec<u64>>()).unwrap_or_default()).collect();
+            sizes.sort();
+            sizes.dedup();
+            if sizes.is_empty() {
+                continue;
+            }
+            let cats: Vec<String> = sizes.iter().map(|s| if *s >= 1024 { format!("{}K tokens", s / 1024) } else { format!("{s} tokens") }).collect();
+            let pick = |kind: &str| -> Vec<(String, Vec<Option<f64>>)> {
+                mine.iter().map(|c| (backend_name(c["backend"].as_str().unwrap_or("")), sizes.iter().map(|z| median(&c["context"]["sizes"][z.to_string()][kind]["time_to_first_token"])).collect())).collect()
+            };
+            h.push_str(&chart(&format!("{m}: first token, cold"), "Lower is better.", "s", &cats, &pick("cold")));
+            h.push_str(&chart(&format!("{m}: first token, cached prefix"), "Lower is better.", "s", &cats, &pick("cached")));
+        }
+        h.push_str("</div>");
+    }
+
+    let extras: Vec<&Value> = cells.iter().filter(|c| c["sustained"].is_object() || c["llamabench"].is_object()).collect();
+    if !extras.is_empty() {
+        h.push_str("<h2>Sustained load and engine-native speed</h2><p class=sub>Sustained: continuous generation at a 2,048-token prompt; the last minute compared with the first thirty seconds. llama-bench: the engine's own benchmark without HTTP or a chat template, in tokens per second.</p><div class=card>");
+        let f = |v: &Value| v.as_f64().map_or("–".into(), fmt);
+        let rows: Vec<Vec<String>> = extras
+            .iter()
+            .map(|c| {
+                let (su, lb) = (&c["sustained"], &c["llamabench"]["results"]);
+                let kept = match su["retention"].as_f64() {
+                    Some(r) => format!("{:.1}% <span class=\"badge {}\">{}</span>", r * 100.0, if r >= 0.95 { "g" } else { "w" }, esc(su["verdict"].as_str().unwrap_or(""))),
+                    None => su["failure"].as_str().map_or("–".into(), |x| format!("<span class=\"badge c\">{}</span>", esc(x))),
+                };
+                vec![
+                    esc(c["model"].as_str().unwrap_or("")),
+                    backend_name(c["backend"].as_str().unwrap_or("")),
+                    f(&su["initial_tokens_per_second"]),
+                    f(&su["steady_tokens_per_second"]),
+                    kept,
+                    f(&su["sensors"]["gpu_temp_peak_c"]),
+                    f(&su["sensors"]["soc_power_peak_w"]),
+                    f(&lb["pp512"]["tokens_per_second"]),
+                    f(&lb["pp4096"]["tokens_per_second"]),
+                    f(&lb["tg128"]["tokens_per_second"]),
+                    f(&lb["tg128_d4096"]["tokens_per_second"]),
+                ]
+            })
+            .collect();
+        h.push_str(&table(&["Model", "Backend", "Start, t/s", "End, t/s", "Speed kept", "Peak GPU °C", "Peak package W", "Prefill 512", "Prefill 4,096", "Generate 128", "Generate 128 at depth 4,096"], &rows, 2));
+        h.push_str("</div>");
+    }
+
+    h.push_str("<h2>What the engine actually did</h2><p class=sub>Read from the server log of each cell. A requested setting is not proof of an effective one.</p><div class=card>");
+    let rows: Vec<Vec<String>> = cells
+        .iter()
+        .map(|c| {
+            let e = &c["evidence"];
+            let status = c["status"].as_str().unwrap_or("");
+            let badge = if status != "complete" {
+                format!("<span class=\"badge c\">{}</span>", esc(c["failure"].as_str().unwrap_or("failed")))
+            } else if e["verdict"] == "full_offload" {
+                "<span class=\"badge g\">all layers on GPU</span>".into()
+            } else if e["verdict"] == "full_offload_with_caveats" {
+                "<span class=\"badge w\">on GPU, with caveats</span>".into()
+            } else {
+                format!("<span class=badge>{}</span>", esc(e["verdict"].as_str().unwrap_or("unknown")))
+            };
+            let buffers = e["model_buffer_mib"].as_object().map(|o| o.iter().map(|(k, v)| format!("{} {:.1} GiB", esc(k), v.as_f64().unwrap_or(0.0) / 1024.0)).collect::<Vec<_>>().join("<br>")).unwrap_or_default();
+            let caveats: Vec<String> = e["fused_ops"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter(|m| m.contains("disabled") || m.contains("device CPU")).map(esc).collect();
+            let detail = if status != "complete" { esc(c["detail"].as_str().unwrap_or("")) } else { caveats.join("<br>") };
+            vec![
+                esc(c["model"].as_str().unwrap_or("")),
+                backend_name(c["backend"].as_str().unwrap_or("")),
+                badge,
+                match (e["layers_on_gpu"].as_u64(), e["layers_total"].as_u64()) { (Some(a), Some(b)) => format!("{a}/{b}"), _ => "–".into() },
+                buffers,
+                c["memory"]["vram_used_peak_gib"].as_f64().map_or("–".into(), fmt),
+                c["memory"]["mem_available_min_gib"].as_f64().map_or("–".into(), fmt),
+                detail,
+                format!("<code>{}</code>", esc(c["digest"].as_str().unwrap_or(""))),
+            ]
+        })
+        .collect();
+    h.push_str(&table(&["Model", "Backend", "Placement", "Layers", "Model buffers", "Peak VRAM, GiB", "Least free RAM, GiB", "Disabled or on CPU", "Cell"], &rows, 99));
+    h.push_str("</div>");
+
+    let p = &doc["probe"];
+    let g = &p["gpus"][0];
+    let gib = |v: &Value| v.as_f64().map_or("–".into(), |b| format!("{:.1} GiB", b / (1u64 << 30) as f64));
+    let s = |v: &Value| v.as_str().map(esc).unwrap_or_else(|| "–".into());
+    let list = |v: &Value| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).filter(|t| !t.is_empty()).map(|t| esc(&t)).unwrap_or_else(|| "–".into());
+    let facts = vec![
+        vec!["System".into(), format!("{} {} · BIOS {} ({})", s(&p["system"]["vendor"]), s(&p["system"]["product"]), s(&p["system"]["bios_version"]), s(&p["system"]["bios_date"]))],
+        vec!["OS and kernel".into(), format!("{} · {}", s(&p["system"]["os"]), s(&p["system"]["kernel"]))],
+        vec!["CPU".into(), format!("{} · {} cores / {} threads · microcode {}", s(&p["cpu"]["model"]), p["cpu"]["cores"], p["cpu"]["logical"], s(&p["cpu"]["microcode"]))],
+        vec!["CPU power policy".into(), format!("driver {} · governor {} · preference {} · platform profile {}", list(&p["cpu"]["scaling_driver"]), list(&p["cpu"]["governor"]), list(&p["cpu"]["energy_performance_preference"]), s(&p["system"]["platform_profile"]))],
+        vec!["Graphics memory".into(), format!("dedicated {} · shared (GTT) {} · system RAM {:.1} GiB", gib(&g["vram_total_bytes"]), gib(&g["gtt_total_bytes"]), p["memory"]["MemTotal"].as_f64().unwrap_or(0.0) / 1048576.0)],
+        vec!["GPU".into(), format!("PCI {} rev {} · driver {} · VBIOS {} · compute target {}", s(&g["pci_device"]), s(&g["pci_revision"]), s(&g["driver"]), s(&g["vbios_version"]), p["kfd_nodes"][0]["gfx_target_version"])],
+        vec!["Graphics stack".into(), format!("Mesa {} · linux-firmware {}", s(&p["software"]["mesa_package"]), s(&p["software"]["linux_firmware_package"]))],
+        vec!["Energy".into(), "Not measured. There is no outlet meter, and the on-chip sensor reports package power only.".into()],
+    ];
+    h.push_str("<h2>This machine</h2><div class=card>");
+    h.push_str(&table(&["", ""], &facts, 99));
+    h.push_str("</div>");
+    let _ = write!(h, "<footer>Speeds are timed by the client and follow the metric definitions of NVIDIA AIPerf 0.15. Fewer than 100 samples are shown as a median, never as a percentile. Full records: <code>result.json</code>, <code>requests.jsonl</code>.</footer></main></html>");
+    h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn renders_cells_and_failures() {
+        let cell = |backend: &str, tps: f64| json!({"model": "m<1>", "backend": backend, "status": "complete", "digest": "abc", "evidence": {"verdict": "full_offload_with_caveats", "layers_on_gpu": 3, "layers_total": 3, "model_buffer_mib": {"ROCm0": 2048.0}, "fused_ops": ["X set to disabled"]},
+            "single": {"2048/256": {"output_token_throughput_per_user": {"median": tps}, "time_to_first_token": {"median": 1.5}}}, "concurrency": {"4": {"aggregate": {"output_token_throughput": 90.0, "output_token_throughput_per_user": {"median": 22.0}}}}, "memory": {}});
+        let failed = json!({"model": "m<1>", "backend": "vulkan", "status": "failed", "failure": "out_of_memory", "detail": "boom", "evidence": {}, "single": {}, "concurrency": {}});
+        let html = render(&json!({"gpu_label": "Radeon <test>", "cells": [cell("rocm", 44.5), failed], "probe": {}}));
+        assert!(html.contains("Radeon &lt;test&gt;") && !html.contains("<test>"));
+        assert!(html.contains("44.5") && html.contains("out_of_memory") && html.contains("X set to disabled"));
+        assert!(html.contains("class=\"rocm\"") && html.contains("4 clients"));
+        assert!(!html.contains("<script"));
+    }
+}
