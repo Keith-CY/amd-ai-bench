@@ -251,4 +251,22 @@ mod tests {
         assert!(output.join("runs/20261221T000000Z-abcdx.html").is_file(), "page name is reduced to safe characters");
         let _ = fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn hostile_text_cannot_leave_markup_or_script_data() {
+        let dir = std::env::temp_dir().join(format!("rb-arena-x-{}", std::process::id()));
+        let (input, output) = (dir.join("in"), dir.join("out"));
+        fs::create_dir_all(&input).unwrap();
+        let mut doc = sample(40.0);
+        doc["gpu_label"] = json!("</script><img src=x onerror=alert(1)>");
+        doc["probe"]["system"]["product"] = json!("</script><script>alert(2)</script>");
+        fs::write(input.join("a.json"), doc.to_string()).unwrap();
+        assert_eq!(build(&input, &output).unwrap().0, 1);
+        for page in ["index.html", "machines.html", "compare.html"] {
+            let html = fs::read_to_string(output.join(page)).unwrap();
+            assert!(!html.contains("<img src=x") && !html.contains("alert(2)</script>") && !html.contains("<script>alert"), "{page}");
+            assert!(html.contains("onerror") && html.matches("<script").count() <= 3, "{page}: text is kept, as text");
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
 }

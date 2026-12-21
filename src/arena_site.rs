@@ -351,7 +351,7 @@ const CSS: &str = r##"
 .nav{display:flex;flex-wrap:wrap;gap:0 20px;margin:10px 0 14px;border-bottom:1px solid var(--rule)}
 .nav a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink2);text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}
 .nav a:hover{color:var(--ink)}.nav a[aria-current]{color:var(--ink);border-color:var(--ink);font-weight:600}
-.js{display:none}html.js .js{display:revert}html.js .filters{display:grid}html.js .cmpbar{display:flex}
+:not(html).js{display:none}html.js .js{display:revert}html.js .filters{display:grid}html.js .cmpbar{display:flex}
 .filters{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px 14px;align-items:end}
 .filters label,.fl{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--ink2)}.fl{max-width:340px}
 select,button,.btn{min-height:44px;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--edge);border-radius:8px;padding:0 14px;max-width:100%}
