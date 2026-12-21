@@ -631,6 +631,10 @@ pub fn exercise(port: u16, spec: &EmbeddingSpec, plan: &Plan, tag: &str, entry: 
         let bodies = pool(&agent, port, &spec.prefix, target, index as u64)?;
         let mut batches = Map::new();
         for batch in BATCHES {
+            // A batch of 32 texts near the model's limit takes minutes and has the same speed as 8.
+            if name == "long" && batch > 8 {
+                continue;
+            }
             let row = sender.timed(&bodies, batch, plan.reps[index]);
             failed_requests += row["error_request_count"].as_u64().unwrap_or(0);
             eprintln!(
@@ -939,6 +943,10 @@ mod tests {
             assert_eq!(w["target_tokens"], target);
             assert!(w["calibrated_tokens"]["max"].as_f64().unwrap() <= target as f64 && w["calibrated_tokens"]["min"].as_f64().unwrap() >= target as f64 * 0.9, "{w}");
             for batch in BATCHES {
+                if name == "long" && batch > 8 {
+                    assert!(w["batches"][batch.to_string()].is_null());
+                    continue;
+                }
                 let row = &w["batches"][batch.to_string()];
                 assert_eq!((row["status"].as_str(), row["request_count"].as_u64(), row["error_request_count"].as_u64()), (Some("complete"), Some([3, 2, 1][index]), Some(0)), "{row}");
                 assert!(row["input_tokens_per_second"].as_f64().unwrap() > 0.0 && row["texts_per_second"].as_f64().unwrap() > 0.0);
@@ -949,7 +957,7 @@ mod tests {
         // Timed texts carry the prefix and a serial number, and no text is ever sent twice.
         let sent = seen.lock().unwrap();
         let timed: Vec<&String> = sent.iter().filter(|t| t.starts_with("doc: Entry ")).collect();
-        assert_eq!(timed.len(), (3 + 2 + 1 + 3) * (1 + 8 + 32));
+        assert_eq!(timed.len(), (3 + 2 + 1 + 3) * (1 + 8 + 32) - (1 + 1) * 32);
         let mut unique = timed.clone();
         unique.sort();
         unique.dedup();
@@ -979,7 +987,7 @@ mod tests {
         assert_eq!((row["requests_sent"].as_u64(), row["stopped_early"].as_bool(), row["warmup_failure"].as_str()), (Some(3), Some(true), Some("http_error")));
         assert!(row["first_failure_detail"].as_str().unwrap().contains("out of slots") && row["input_tokens_per_second"].is_null());
         assert_eq!(entry["workloads"]["short"]["batches"]["8"]["status"], "complete");
-        assert_eq!(entry["failed_requests"], 3 + 2 + 1);
+        assert_eq!(entry["failed_requests"], 3 + 2);
 
         // A backend that answers quickly with the same vector for everything gets no speed figures.
         let broken = good_server(|_| axis(&[(0, 1.0)]), Arc::default());

@@ -18,7 +18,7 @@
   },
   "number": {
    "max_tokens": 200,
-   "instruction": "Solve the problem. You may show brief working in at most five short lines. End with a final line of the form `Answer: X`, where X is the number in digits only: no units, no thousands separators, no words."
+   "instruction": "Solve the problem. You may show brief working in at most five short lines. End with a final line of the form `Answer: X`, where X is the number written in digits, with a decimal point if it is not whole (for example 7 or 2.5): no units, no thousands separators, no words."
   },
   "text": {
    "max_tokens": 200,
