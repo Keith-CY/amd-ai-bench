@@ -72,6 +72,9 @@ pub struct Model {
     pub repo: String,
     pub revision: String,
     pub quantization: String,
+    /// Shared by entries that are the same model at different precisions.
+    #[serde(default)]
+    pub family: Option<String>,
     pub files: Vec<FileEntry>,
     /// Draft model for speculative decoding. Read once that mode is wired in.
     #[allow(dead_code)]
@@ -107,6 +110,21 @@ pub fn models() -> BTreeMap<String, Model> {
 
 pub fn model(id: &str) -> Result<Model> {
     models().remove(id).with_context(|| format!("unknown model {id}"))
+}
+
+/// Resolve aliases in a `--models` list. `quant` stands for every model that belongs to a
+/// family, i.e. the precision pairs. Order is kept and repeats are dropped.
+pub fn expand_models(ids: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in ids {
+        let expanded = if id == "quant" { models().into_iter().filter(|(_, m)| m.family.is_some()).map(|(k, _)| k).collect() } else { vec![id.clone()] };
+        for e in expanded {
+            if !out.contains(&e) {
+                out.push(e);
+            }
+        }
+    }
+    out
 }
 
 /// Server switches of the fixed-configuration baseline. Any change alters the cell digest.

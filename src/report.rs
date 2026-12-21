@@ -6,11 +6,11 @@
 use serde_json::Value;
 use std::fmt::Write;
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-fn fmt(v: f64) -> String {
+pub(crate) fn fmt(v: f64) -> String {
     if v >= 100.0 { format!("{v:.0}") } else if v >= 10.0 { format!("{v:.1}") } else { format!("{v:.2}") }
 }
 
@@ -68,7 +68,7 @@ fn bars(categories: &[String], series: &[(String, Vec<Option<f64>>)], unit: &str
     s
 }
 
-fn legend(names: &[String]) -> String {
+pub(crate) fn legend(names: &[String]) -> String {
     let mut s = String::from("<div class=legend>");
     for n in names {
         let _ = write!(s, "<span><i class=\"{}\"></i>{}</span>", esc(&n.to_lowercase()), esc(n));
@@ -76,7 +76,7 @@ fn legend(names: &[String]) -> String {
     s + "</div>"
 }
 
-fn table(head: &[&str], rows: &[Vec<String>], numeric_from: usize) -> String {
+pub(crate) fn table(head: &[&str], rows: &[Vec<String>], numeric_from: usize) -> String {
     let mut s = String::from("<div class=wrap><table><tr>");
     for (i, h) in head.iter().enumerate() {
         let _ = write!(s, "<th{}>{}</th>", if i >= numeric_from { " class=n" } else { "" }, esc(h));
@@ -96,7 +96,7 @@ fn median(v: &Value) -> Option<f64> {
     v["median"].as_f64()
 }
 
-fn backend_name(b: &str) -> String {
+pub(crate) fn backend_name(b: &str) -> String {
     match b {
         "rocm" => "ROCm".into(),
         "vulkan" => "Vulkan".into(),
@@ -105,7 +105,7 @@ fn backend_name(b: &str) -> String {
 }
 
 /// One chart card: grouped bars, legend and the same numbers as a table.
-fn chart(title: &str, note: &str, unit: &str, cats: &[String], series: &[(String, Vec<Option<f64>>)]) -> String {
+pub(crate) fn chart(title: &str, note: &str, unit: &str, cats: &[String], series: &[(String, Vec<Option<f64>>)]) -> String {
     let names: Vec<String> = series.iter().map(|s| s.0.clone()).collect();
     let mut head = vec!["Request"];
     head.extend(names.iter().map(|s| s.as_str()));
@@ -294,6 +294,10 @@ pub fn render(doc: &Value) -> String {
         }
         h.push_str("</div>");
     }
+
+    h.push_str(&crate::openloop::section(&cells, &models));
+    h.push_str(&crate::conversation::section(&cells, &models));
+    h.push_str(&crate::quant::section(&cells));
 
     let extras: Vec<&Value> = cells.iter().filter(|c| c["sustained"].is_object() || c["llamabench"].is_object()).collect();
     if !extras.is_empty() {

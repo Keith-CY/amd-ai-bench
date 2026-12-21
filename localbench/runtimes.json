@@ -1,0 +1,16 @@
+{
+  "schema": "runtime-registry/1",
+  "runtimes": [
+    {
+      "kind": "rocm",
+      "gpu_family": "gfx1151",
+      "version": "10.0.0",
+      "folder": "runtime-10.0.0-gfx1151",
+      "name": "therock-dist-linux-gfx1151-10.0.0.tar.gz",
+      "size": 1794376103,
+      "sha256": "4feabd9f2da72352df37f6d714a54847d3fe913c0341fbe2a6542c1164024baf",
+      "url": "https://stable.repo.amd.com/rocm/core/tarball/therock-dist-linux-gfx1151-10.0.0.tar.gz",
+      "needs_free_bytes": 13000000000
+    }
+  ]
+}

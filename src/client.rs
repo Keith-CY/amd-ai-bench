@@ -40,11 +40,19 @@ pub struct Record {
     pub server_cache_n: Option<u64>,
     pub server_prefill_tps: Option<f64>,
     pub server_decode_tps: Option<f64>,
+    /// Open-loop load only: when the request was due, on the same clock as `start`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled: Option<f64>,
 }
 
 pub fn chat_payload(prompt: &str, max_tokens: u32, slot: Option<u32>, cache: bool) -> Value {
+    conversation_payload(&[json!({"role": "user", "content": prompt})], max_tokens, slot, cache)
+}
+
+/// The same fixed request settings for a whole message history, oldest message first.
+pub fn conversation_payload(messages: &[Value], max_tokens: u32, slot: Option<u32>, cache: bool) -> Value {
     let mut p = json!({
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": messages,
         "stream": true,
         "stream_options": {"include_usage": true},
         "max_tokens": max_tokens,
@@ -68,7 +76,14 @@ pub fn post_json(port: u16, path: &str, body: &Value, timeout: Duration) -> anyh
 /// Send one request and return a record. A failed request is a record, never an error.
 /// `origin` is the instant that `start` and `end` are measured from.
 pub fn stream_chat(port: u16, payload: &Value, timeout: Duration, origin: Instant) -> Record {
+    stream_chat_text(port, payload, timeout, origin).0
+}
+
+/// Like `stream_chat`, and also hands back the reply text so a conversation can continue.
+/// The text stays in memory; it is never written to a result file.
+pub fn stream_chat_text(port: u16, payload: &Value, timeout: Duration, origin: Instant) -> (Record, String) {
     let mut r = Record::default();
+    let mut text = String::new();
     let url = format!("http://127.0.0.1:{port}/v1/chat/completions");
     let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout_read(timeout).build();
     let start = Instant::now();
@@ -84,12 +99,12 @@ pub fn stream_chat(port: u16, payload: &Value, timeout: Duration, origin: Instan
             r.http_status = Some(code);
             r.failure = Some("http_error".into());
             r.end = Some(origin.elapsed().as_secs_f64());
-            return r;
+            return (r, text);
         }
         Err(_) => {
             r.failure = Some("connection_error".into());
             r.end = Some(origin.elapsed().as_secs_f64());
-            return r;
+            return (r, text);
         }
     };
     r.http_status = Some(response.status());
@@ -144,6 +159,7 @@ pub fn stream_chat(port: u16, payload: &Value, timeout: Duration, origin: Instan
             if !content.is_empty() {
                 first_output.get_or_insert(stamp);
                 hasher.update(content.as_bytes());
+                text.push_str(content);
                 any_text = true;
             }
             if let Some(f) = choice["finish_reason"].as_str() {
@@ -177,7 +193,7 @@ pub fn stream_chat(port: u16, payload: &Value, timeout: Duration, origin: Instan
             r.ok = true;
         }
     }
-    r
+    (r, text)
 }
 
 /// Turn a transport-level success into a protocol-level one, or name why it is not.

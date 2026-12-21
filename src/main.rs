@@ -2,12 +2,17 @@
 
 mod arena;
 mod client;
+mod conversation;
 mod embed;
 mod engine;
 mod load;
 mod metrics;
+mod openloop;
+mod plot;
+mod quant;
 mod registry;
 mod report;
+mod runtime;
 mod sensors;
 mod sysinfo;
 mod workloads;
@@ -63,7 +68,8 @@ enum Preset {
 struct RunArgs {
     #[arg(long, value_enum, default_value = "quick")]
     preset: Preset,
-    /// Model ids from `models`, comma separated. Default: chosen for this GPU
+    /// Model ids from `models`, comma separated. `quant` stands for the two precisions of the
+    /// same model, compared side by side in the report. Default: chosen for this GPU
     #[arg(long, value_delimiter = ',')]
     models: Vec<String>,
     #[arg(long, value_delimiter = ',', default_value = "rocm,vulkan")]
@@ -71,7 +77,8 @@ struct RunArgs {
     /// Folder with already downloaded archives or weights; repeatable
     #[arg(long)]
     search: Vec<PathBuf>,
-    /// Extracted ROCm distribution. Default: a runtime-* folder near a search path
+    /// Extracted ROCm distribution. Default: a runtime-* folder near a search path, else the
+    /// pinned one for this GPU is downloaded and verified
     #[arg(long)]
     rocm_runtime: Option<PathBuf>,
     /// Extra lock file shared with other GPU jobs; repeatable
@@ -84,7 +91,9 @@ struct RunArgs {
     #[arg(long)]
     no_concurrency: bool,
     /// Extra tests, comma separated: context (long inputs, cold and cached), sustained (ten-minute
-    /// soak), llamabench (the engine's own benchmark). The standard preset runs all three.
+    /// soak), llamabench (the engine's own benchmark), openloop (requests arriving at fixed
+    /// rates), conversation (one growing chat with the prefix cache). The standard preset runs
+    /// the first three
     /// embed (embedding models, see --embed-models) runs only when named here
     #[arg(long, value_delimiter = ',')]
     tests: Vec<String>,
@@ -337,7 +346,7 @@ fn run(a: RunArgs) -> Result<()> {
     } else if a.models.is_empty() {
         default_models(&probe, &a.search)
     } else {
-        a.models.clone()
+        registry::expand_models(&a.models)
     };
     for m in &models {
         if registry::model(m)?.is_embedding() {
@@ -360,7 +369,10 @@ fn run(a: RunArgs) -> Result<()> {
             let prepared = (|| -> Result<Value> {
                 let build = eng.builds.get(backend).with_context(|| format!("unknown backend {backend}"))?;
                 let exe = engine::engine_binary(&eng, build, &a.search, a.offline)?;
-                let rocm = engine::rocm_runtime(a.rocm_runtime.as_deref(), &a.search);
+                let mut rocm = engine::rocm_runtime(a.rocm_runtime.as_deref(), &a.search);
+                if rocm.is_none() && backend == "rocm" && a.rocm_runtime.is_none() {
+                    rocm = Some(runtime::fetch_rocm(&probe, &a.search, a.offline)?);
+                }
                 let env = engine::runtime_env(&exe, backend, rocm.as_deref())?;
                 let device = engine::choose_device(&engine::list_devices(&exe, &env)?, &build.device_prefix)?;
                 let weights = engine::model_files(model_id, &registry::model(model_id)?, &a.search, a.offline)?;
@@ -382,6 +394,15 @@ fn run(a: RunArgs) -> Result<()> {
                         let secs = if a.preset == Preset::Quick { 180 } else { 600 };
                         extra("sustained", workloads::sustained(&ctx, &tag_of(model_id, backend), Duration::from_secs(secs)));
                     }
+                    // Opt-in only: neither joins the standard preset until checked on hardware.
+                    if a.tests.iter().any(|t| t == "conversation") {
+                        extra("conversation", conversation::conversation(&ctx, &tag_of(model_id, backend), &mut records));
+                    }
+                }
+                if a.tests.iter().any(|t| t == "openloop") && cell["status"] == "complete" {
+                    let lengths = if a.preset == Preset::Quick { 24.0 } else { 60.0 };
+                    cell["openloop"] = openloop::openloop(&ctx, &tag_of(model_id, backend), &cell, lengths, &mut records)
+                        .unwrap_or_else(|e| json!({"status": "failed", "failure": e.downcast_ref::<engine::Fail>().map_or("untested", |f| f.kind), "detail": e.to_string()}));
                 }
                 Ok(cell)
             })();
@@ -391,6 +412,7 @@ fn run(a: RunArgs) -> Result<()> {
                 json!({"status": "failed", "failure": e.downcast_ref::<engine::Fail>().map_or("untested", |f| f.kind), "detail": e.to_string(), "single": {}, "concurrency": {}, "evidence": {}})
             });
             cell["model"] = json!(model_id);
+            cell["model_info"] = quant::describe(model_id);
             cell["backend"] = json!(backend);
             cell["request_records"] = json!([before, records.len()]);
             cells.push(cell);
