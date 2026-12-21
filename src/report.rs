@@ -426,7 +426,8 @@ fn quality_section(cells: &[Value], models: &[String]) -> String {
             if names.len() > 1 {
                 h.push_str(&legend(&names));
             }
-            h.push_str(&bars_as(&cats, &series, "correct", &|v| format!("{v:.0}")));
+            // A lone chart in a full-width card would be scaled to twice the size of the others.
+            let _ = write!(h, "<div style=\"max-width:470px\">{}</div>", bars_as(&cats, &series, "correct", &|v| format!("{v:.0}")));
             let score = |v: &Value| {
                 let n = |k: &str| v[k].as_u64().unwrap_or(0);
                 let mut s = format!("{}/{}", n("correct"), n("items"));
