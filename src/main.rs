@@ -94,9 +94,8 @@ struct RunArgs {
     /// Extra tests, comma separated: context (long inputs, cold and cached), sustained (ten-minute
     /// soak), llamabench (the engine's own benchmark), openloop (requests arriving at fixed
     /// rates), conversation (one growing chat with the prefix cache). The standard preset runs
-    /// the first three
-    /// embed (embedding models, see --embed-models) runs only when named here
-    /// quality (150 graded questions, to compare answers across backends) runs only when named
+    /// the first three; the others run only when named: embed (embedding models, see
+    /// --embed-models) and quality (150 graded questions, to compare answers across backends)
     #[arg(long, value_delimiter = ',')]
     tests: Vec<String>,
     /// Embedding model ids for `--tests embed`, comma separated. Default: every embedding model
