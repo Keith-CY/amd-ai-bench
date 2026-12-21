@@ -21,7 +21,7 @@ pub const CSS: &str = r#"
 main{max-width:980px;margin:0 auto;padding:28px 18px 60px}h1{font-size:26px;margin:0 0 4px;text-wrap:balance}h2{font-size:18px;margin:34px 0 10px}h3{font-size:15px;margin:0 0 2px}
 .sub{color:var(--ink2);margin:0}.card{background:var(--surface);border:1px solid var(--rule);border-radius:10px;padding:16px 18px;margin:12px 0}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.tile b{display:block;font-size:30px;line-height:1.15;font-variant-numeric:tabular-nums}.tile span{color:var(--ink2);font-size:13px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px}svg{display:block;width:100%;height:auto}svg text{fill:var(--ink);font-size:12px;font-variant-numeric:tabular-nums}svg .t2{fill:var(--ink2)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:12px}svg{display:block;width:100%;height:auto}svg text{fill:var(--ink);font-size:12px;font-variant-numeric:tabular-nums}svg .t2{fill:var(--ink2)}
 .legend{display:flex;gap:16px;color:var(--ink2);font-size:13px;margin:4px 0 8px}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
 .rocm{fill:var(--s-rocm);background:var(--s-rocm)}.vulkan{fill:var(--s-vulkan);background:var(--s-vulkan)}
 table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:5px 10px 5px 0;border-bottom:1px solid var(--rule);vertical-align:top}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}

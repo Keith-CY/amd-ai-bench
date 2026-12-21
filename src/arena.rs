@@ -5,9 +5,12 @@
 //! name appears in `verified.txt` kept by the maintainers.
 
 use crate::{engine, registry, report};
+#[path = "arena_site.rs"]
+mod site;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::fs;
 use std::path::Path;
@@ -71,21 +74,65 @@ pub fn validate(doc: &Value) -> Result<()> {
     Ok(())
 }
 
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+/// Median numbers of every request size and client count of a cell, for the compare view.
+fn measurements(c: &Value) -> (Value, Value) {
+    let mut tiers = serde_json::Map::new();
+    for (k, t) in c["single"].as_object().into_iter().flatten() {
+        tiers.insert(k.clone(), json!({"tokens_per_second": t["output_token_throughput_per_user"]["median"], "first_token_seconds": t["time_to_first_token"]["median"], "samples": t["request_count"]}));
+    }
+    let mut levels = serde_json::Map::new();
+    for (k, v) in c["concurrency"].as_object().into_iter().flatten() {
+        let a = &v["aggregate"];
+        levels.insert(k.clone(), json!({"total_tokens_per_second": a["output_token_throughput"], "per_user_tokens_per_second": a["output_token_throughput_per_user"]["median"], "first_token_seconds": a["time_to_first_token"]["median"]}));
+    }
+    (Value::Object(tiers), Value::Object(levels))
 }
 
-fn num(v: &Value) -> String {
-    v.as_f64().map_or("–".into(), |x| if x >= 100.0 { format!("{x:.0}") } else { format!("{x:.1}") })
+/// The facts of a machine and a cell that explain a difference between two rows, as display text.
+fn facts(doc: &Value, c: &Value) -> Value {
+    let (p, e) = (&doc["probe"], &c["evidence"]);
+    let (sys, g, sw) = (&p["system"], &p["gpus"][0], &p["software"]);
+    let s = |v: &Value| v.as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+    let join = |parts: &[Option<String>]| Some(parts.iter().flatten().cloned().collect::<Vec<_>>().join(" · ")).filter(|t| !t.is_empty());
+    let gib = |v: &Value| v.as_f64().map(|b| format!("{:.1} GiB", b / (1u64 << 30) as f64));
+    let list = |v: &Value| Some(v.as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).filter(|t| !t.is_empty());
+    let caveats: Vec<&str> = e["fused_ops"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter(|m| m.contains("disabled") || m.contains("device CPU")).collect();
+    json!({
+        "system": join(&[s(&sys["vendor"]), s(&sys["product"])]).map(|t| t.replace(" · ", " ")),
+        "bios": join(&[s(&sys["bios_version"]), s(&sys["bios_date"])]),
+        "os": s(&sys["os"]),
+        "kernel": s(&sys["kernel"]),
+        "cpu": join(&[s(&p["cpu"]["model"]), p["cpu"]["cores"].as_u64().map(|n| format!("{n} cores")), s(&p["cpu"]["microcode"]).map(|m| format!("microcode {m}"))]),
+        "power": join(&[list(&p["cpu"]["scaling_driver"]).map(|x| format!("driver {x}")), list(&p["cpu"]["governor"]).map(|x| format!("governor {x}")), list(&p["cpu"]["energy_performance_preference"]).map(|x| format!("preference {x}")), s(&sys["platform_profile"]).map(|x| format!("profile {x}"))]),
+        "memory": join(&[gib(&g["vram_total_bytes"]).map(|x| format!("dedicated {x}")), gib(&g["gtt_total_bytes"]).map(|x| format!("shared (GTT) {x}")), p["memory"]["MemTotal"].as_f64().map(|k| format!("system RAM {:.1} GiB", k / 1048576.0))]),
+        "mesa": s(&sw["mesa_package"]),
+        "linux_firmware": s(&sw["linux_firmware_package"]),
+        "gpu_driver": join(&[s(&g["driver"]), s(&g["pci_device"]).map(|x| format!("PCI {x}")), s(&g["vbios_version"]).map(|x| format!("VBIOS {x}"))]),
+        "engine": s(&doc["engine_tag"]).map(|t| format!("llama.cpp {t}")),
+        "preset": s(&doc["preset"]),
+        "placement": s(&e["verdict"]).map(|v| v.replace('_', " ")),
+        "layers": match (e["layers_on_gpu"].as_u64(), e["layers_total"].as_u64()) { (Some(a), Some(b)) => Some(format!("{a}/{b}")), _ => None },
+        "model_buffers": e["model_buffer_mib"].as_object().map(|o| o.iter().map(|(k, v)| format!("{k} {:.1} GiB", v.as_f64().unwrap_or(0.0) / 1024.0)).collect::<Vec<_>>().join(" · ")).filter(|t| !t.is_empty()),
+        "peak_vram": c["memory"]["vram_used_peak_gib"].as_f64().map(|v| format!("{v:.1} GiB")),
+        "least_free_ram": c["memory"]["mem_available_min_gib"].as_f64().map(|v| format!("{v:.1} GiB")),
+        "caveats": Some(caveats.join(" · ")).filter(|t| !t.is_empty()),
+        "digest": s(&c["digest"]),
+    })
 }
 
-/// Read every *.json in `input`, write index.html, data.json and one report page per run.
+fn safe(s: &str, max: usize) -> String {
+    s.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(max).collect()
+}
+
+/// Read every *.json in `input`, write index.html, machines.html, compare.html, data.json and one
+/// report page per run.
 pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
     fs::create_dir_all(output.join("runs"))?;
     let verified: Vec<String> = fs::read_to_string(input.join("verified.txt")).unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
     let mut files: Vec<_> = fs::read_dir(input)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
     files.sort();
     let (mut rows, mut failed, mut rejected, mut accepted) = (Vec::new(), Vec::new(), Vec::new(), 0usize);
+    let (mut pages, mut ids) = (BTreeSet::new(), BTreeSet::new());
     for path in files {
         let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
         let doc = fs::read_to_string(&path).map_err(anyhow::Error::from).and_then(|t| Ok(serde_json::from_str::<Value>(&t)?)).and_then(|d| validate(&d).map(|_| d));
@@ -98,13 +145,21 @@ pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
         };
         accepted += 1;
         // The page name comes from the run id, reduced to safe characters, never from user text.
-        let page: String = doc["run_id"].as_str().unwrap_or("run").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
-        fs::write(output.join("runs").join(format!("{page}.html")), report::render(&doc))?;
+        // Two submissions with the same run id get separate pages.
+        let base = Some(safe(doc["run_id"].as_str().unwrap_or(""), 40)).filter(|b| !b.is_empty()).unwrap_or_else(|| "run".into());
+        let page = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|p| pages.insert(p.clone())).unwrap_or_default();
+        fs::write(output.join("runs").join(format!("{page}.html")), site::report_page(&report::render(&doc)))?;
+        let system = format!("{} {}", doc["probe"]["system"]["vendor"].as_str().unwrap_or(""), doc["probe"]["system"]["product"].as_str().unwrap_or("")).trim().to_string();
+        // Results are grouped by GPU label and system model. The id is a digest, so it is safe in a link.
+        let machine: String = Sha256::digest(format!("{}\n{system}", doc["gpu_label"].as_str().unwrap_or(""))).iter().take(5).fold("m-".to_string(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        });
         for c in doc["cells"].as_array().into_iter().flatten() {
             let common = json!({
-                "gpu": doc["gpu_label"], "system": format!("{} {}", doc["probe"]["system"]["vendor"].as_str().unwrap_or(""), doc["probe"]["system"]["product"].as_str().unwrap_or("")).trim().to_string(),
+                "gpu": doc["gpu_label"], "system": system,
                 "kernel": doc["probe"]["system"]["kernel"], "model": c["model"], "backend": c["backend"], "date": doc["started_utc"].as_str().map(|d| d.chars().take(10).collect::<String>()),
-                "page": format!("runs/{page}.html"), "verified": verified.contains(&name), "preset": doc["preset"],
+                "page": format!("runs/{page}.html"), "verified": verified.contains(&name), "preset": doc["preset"], "machine": machine,
             });
             let mut row = common.clone();
             if c["status"] == "failed" {
@@ -121,57 +176,19 @@ pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
             let best = c["concurrency"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((v["aggregate"]["output_token_throughput"].as_f64()?, k.clone()))).max_by(|a, b| a.0.total_cmp(&b.0));
             row["peak_total_tokens_per_second"] = json!(best.as_ref().map(|b| b.0));
             row["peak_total_clients"] = json!(best.map(|b| b.1));
+            // What the compare view selects by, and what it shows.
+            let id = format!("{page}.{}.{}", safe(c["model"].as_str().unwrap_or(""), 40), safe(c["backend"].as_str().unwrap_or(""), 12));
+            row["id"] = json!((1..).map(|n| if n == 1 { id.clone() } else { format!("{id}.{n}") }).find(|i| ids.insert(i.clone())));
+            let (tiers, levels) = measurements(c);
+            row["tiers"] = tiers;
+            row["concurrency"] = levels;
+            row["facts"] = facts(&doc, c);
             rows.push(row);
         }
     }
-    let mut by_model: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
-    for r in &rows {
-        by_model.entry(r["model"].as_str().unwrap_or("?").to_string()).or_default().push(r);
-    }
-    let mut h = format!("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Radeon Arena</title><style>{}</style><main><h1>Radeon Arena</h1><p class=sub>Local AI speed on AMD Radeon and Ryzen AI systems, measured with radeon-bench on llama.cpp {}. {accepted} run{} · ranked on one user sending 2,048 tokens and receiving 256.</p><p class=sub>Results are self-reported unless marked verified. Every row links to its full report, including what the engine actually placed on the GPU.</p>", report::CSS, esc(&registry::engine().source_tag), if accepted == 1 { "" } else { "s" });
-    for (model, list) in &mut by_model {
-        list.sort_by(|a, b| b["tokens_per_second"].as_f64().unwrap_or(0.0).total_cmp(&a["tokens_per_second"].as_f64().unwrap_or(0.0)));
-        let _ = write!(h, "<h2>{}</h2><div class=card><div class=wrap><table><tr><th>#</th><th>GPU</th><th>System</th><th>Backend</th><th class=n>Tokens/s</th><th class=n>First token, s</th><th class=n>Peak total tokens/s</th><th>Placement</th><th>Date</th><th>Report</th></tr>", esc(model));
-        for (i, r) in list.iter().enumerate() {
-            let s = |k: &str| esc(r[k].as_str().unwrap_or(""));
-            let placement = match r["placement"].as_str() {
-                Some("full_offload") => "<span class=\"badge g\">all on GPU</span>".to_string(),
-                Some("full_offload_with_caveats") => "<span class=\"badge w\">with caveats</span>".to_string(),
-                other => format!("<span class=badge>{}</span>", esc(other.unwrap_or("unknown"))),
-            };
-            let peak = match (r["peak_total_tokens_per_second"].as_f64(), r["peak_total_clients"].as_str()) {
-                (Some(v), Some(k)) => format!("{} <span class=sub>at {k}</span>", num(&json!(v))),
-                _ => "–".into(),
-            };
-            let _ = write!(
-                h,
-                "<tr><td>{}</td><td>{}{}</td><td>{}<br><span class=sub>{}</span></td><td>{}</td><td class=n><b>{}</b></td><td class=n>{}</td><td class=n>{}</td><td>{}</td><td>{}</td><td><a href=\"{}\">open</a></td></tr>",
-                i + 1,
-                s("gpu"),
-                if r["verified"] == true { " <span class=\"badge g\">verified</span>" } else { "" },
-                s("system"),
-                s("kernel"),
-                match r["backend"].as_str() { Some("rocm") => "ROCm", Some("vulkan") => "Vulkan", _ => "?" },
-                num(&r["tokens_per_second"]),
-                num(&r["first_token_seconds"]),
-                peak,
-                placement,
-                s("date"),
-                s("page"),
-            );
-        }
-        h.push_str("</table></div></div>");
-    }
-    if !failed.is_empty() {
-        h.push_str("<h2>Could not run</h2><p class=sub>Combinations that were tried and failed. They are part of the record.</p><div class=card><div class=wrap><table><tr><th>GPU</th><th>Model</th><th>Backend</th><th>Reason</th><th>Date</th><th>Report</th></tr>");
-        for r in &failed {
-            let s = |k: &str| esc(r[k].as_str().unwrap_or(""));
-            let _ = write!(h, "<tr><td>{}</td><td>{}</td><td>{}</td><td><span class=\"badge c\">{}</span></td><td>{}</td><td><a href=\"{}\">open</a></td></tr>", s("gpu"), s("model"), s("backend"), s("failure"), s("date"), s("page"));
-        }
-        h.push_str("</table></div></div>");
-    }
-    h.push_str("<footer>Add a result: run <code>radeon-bench run</code>, then <code>radeon-bench submit &lt;run folder&gt;</code> and send the submission.json it writes.</footer></main></html>");
-    fs::write(output.join("index.html"), h)?;
+    fs::write(output.join("index.html"), site::index(&rows, &failed, accepted))?;
+    fs::write(output.join("machines.html"), site::machines(&rows, &failed))?;
+    fs::write(output.join("compare.html"), site::compare(&rows))?;
     fs::write(output.join("data.json"), serde_json::to_string_pretty(&json!({"ranked_tier": RANKED_TIER, "rows": rows, "failed": failed}))?)?;
     Ok((accepted, rejected))
 }
