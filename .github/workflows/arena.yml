@@ -19,6 +19,17 @@ jobs:
         with:
           path: data
           persist-credentials: false
+          fetch-depth: 0
+      # A pull request may only add new result files. Existing results are never edited or removed.
+      - if: github.event_name == 'pull_request'
+        working-directory: data
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          bad=$(git diff --name-status --no-renames "$BASE" HEAD | grep -vE '^A[[:space:]]+submissions/[A-Za-z0-9._-]+\.json$' || true)
+          if [ -n "$bad" ]; then
+            echo "Only new files under submissions/ are accepted. Not allowed:"; echo "$bad"; exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository }}
