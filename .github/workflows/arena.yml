@@ -1,0 +1,46 @@
+name: arena
+on:
+  push:
+    branches: [arena-data]
+  pull_request:
+    branches: [arena-data]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: arena-${{ github.event_name }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      # Submissions are data. Nothing from this checkout is executed.
+      - uses: actions/checkout@v4
+        with:
+          path: data
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: tool
+          persist-credentials: false
+      - run: cargo build --release --locked --manifest-path tool/Cargo.toml
+      - run: tool/target/release/radeon-bench arena data/submissions site --strict
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
