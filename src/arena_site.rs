@@ -54,6 +54,21 @@ fn backend_class(b: &str) -> &'static str {
     }
 }
 
+/// Trust marks beside a result: verified by a maintainer, reproducible from its request
+/// records, or far from the usual figure for that machine.
+fn marks(r: &Value) -> String {
+    let mut s = String::new();
+    if r["verified"] == true {
+        s.push_str(" <span class=\"badge g\">verified</span>");
+    } else if r["reproducible"] == true {
+        s.push_str(" <span class=\"badge g\">reproducible</span>");
+    }
+    if r["review"] == true {
+        s.push_str(" <span class=\"badge w\">needs review</span>");
+    }
+    s
+}
+
 fn placement(r: &Value) -> String {
     match r["placement"].as_str() {
         Some("full_offload") => "<span class=\"badge g\">all on GPU</span>".to_string(),
@@ -205,7 +220,7 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
                 "<td class=rk>{}</td><td>{}{}</td><td><a href=\"machines.html#{}\">{}</a><br><span class=sub>{}</span></td><td>{}</td><td class=n><b>{}</b></td><td class=n>{}</td><td class=n>{}</td><td>{}</td><td>{}</td><td><a href=\"{}\">open</a></td></tr>",
                 i + 1,
                 s("gpu"),
-                if r["verified"] == true { " <span class=\"badge g\">verified</span>" } else { "" },
+                marks(r),
                 s("machine"),
                 if st(r, "system").is_empty() { "this machine".into() } else { s("system") },
                 s("kernel"),
@@ -239,11 +254,11 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
 
 const ADD: &str = "<h2 id=add>Add your result</h2><div class=card><ol class=steps>\
 <li><b>Run.</b> On the machine, run <code>radeon-bench run</code>. The quick preset is enough for a row here; <code>--preset standard</code> adds long inputs, more clients and a sustained load.</li>\
-<li><b>Submit.</b> Run <code>radeon-bench submit &lt;run folder&gt;</code>. It checks the run and writes <code>submission.json</code> next to it. Nothing is uploaded.</li>\
-<li><b>Pull request.</b> Copy the file to <code>submissions/&lt;date&gt;-&lt;short name&gt;.json</code> on the <code>arena-data</code> branch and open a pull request against that branch. A check validates the file; once merged, the site rebuilds.</li>\
+<li><b>Submit.</b> Run <code>radeon-bench submit &lt;run folder&gt;</code>. It checks the run, writes the submission file into that folder and prints its name. Nothing is uploaded.</li>\
+<li><b>Pull request.</b> Add the file, under the name it was given, to <code>submissions/</code> on the <code>arena-data</code> branch and open a pull request against that branch. Only runs with the default settings are listed. A check validates the file; once merged, the site rebuilds.</li>\
 </ol><p><b>What the file contains:</b> the machine model, BIOS, kernel and driver versions, and the measurements with a digest of the request records.</p>\
 <p><b>What it does not contain:</b> no host name, no serial number, no user name. It is a plain JSON file, so you can read it before sending it. Everything on the <code>arena-data</code> branch is public.</p>\
-<p class=sub>Results are self-reported. A run is marked verified only when a maintainer lists its file name in <code>verified.txt</code>. A combination that failed is listed as failed.</p></div>";
+<p class=sub>Results are self-reported. A run sent with its per-request records is marked reproducible once the figures have been recomputed from them, and verified only when a maintainer lists its file name in <code>verified.txt</code>. A result far from the others for the same machine is marked as needing review. A combination that failed is listed as failed.</p></div>";
 
 /// All results of one GPU in one system, so an owner can see what to expect.
 pub fn machines(rows: &[Value], failed: &[Value]) -> String {
@@ -303,7 +318,7 @@ pub fn machines(rows: &[Value], failed: &[Value]) -> String {
                     "<tr><td>{}</td><td>{}{}</td><td class=n><b>{}</b></td><td class=n>{}</td><td class=n>{}</td><td>{}</td><td>{}</td><td>{}</td><td><a href=\"{}\">open</a></td></tr>",
                     s("model"),
                     esc(backend_name(st(r, "backend"))),
-                    if r["verified"] == true { " <span class=\"badge g\">verified</span>" } else { "" },
+                    marks(r),
                     num(&r["tokens_per_second"]),
                     num(&r["first_token_seconds"]),
                     peak(r),
@@ -470,7 +485,7 @@ models.sort();
 var FACTS=[['backend','Backend'],['date','Date'],['status','Status'],['system','System'],['bios','BIOS'],['os','OS'],['kernel','Kernel'],['cpu','CPU'],['power','CPU power policy'],['memory','Memory split'],['mesa','Mesa'],['linux_firmware','linux-firmware'],['gpu_driver','GPU driver and VBIOS'],['engine','Engine'],['preset','Preset'],['placement','Placement'],['layers','Layers on GPU'],['model_buffers','Model buffers'],['peak_vram','Peak VRAM'],['least_free_ram','Least free RAM'],['caveats','Disabled or on CPU'],['digest','Cell digest']];
 function name(r){return[r.gpu,r.system,bname(r.backend),r.date].filter(Boolean).join(' · ')}
 function fact(r,k){
-if(k==='backend')return bname(r.backend);if(k==='date')return r.date||'–';if(k==='status')return r.verified?'verified':'self-reported';
+if(k==='backend')return bname(r.backend);if(k==='date')return r.date||'–';if(k==='status')return (r.verified?'verified':r.reproducible?'reproducible':'self-reported')+(r.review?' · needs review':'');
 var v=r.facts&&r.facts[k];return v==null||v===''?'–':String(v)}
 function parse(){
 var m=/(?:^|&)r=([^&]*)/.exec(location.hash.slice(1)),ids=[],got=[];

@@ -70,7 +70,7 @@ radeon-bench run                   # quick preset: about ten minutes per model
 radeon-bench run --preset standard # longer rounds, concurrency to 32, long inputs, soak, llama-bench
 radeon-bench run --tests openloop,conversation   # opt-in: fixed arrival rates, one growing chat
 radeon-bench run --models quant    # both precisions of the same model, compared in the report
-radeon-bench submit <run folder>   # check a run and write submission.json; uploads nothing
+radeon-bench submit <run folder>   # check a run and write its arena submission file; uploads nothing
 radeon-bench arena <submissions> <site>   # build the static leaderboard
 ~~~
 

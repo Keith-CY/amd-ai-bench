@@ -20,7 +20,7 @@ pub const SCHEMA: &str = "radeon-bench/submission/1";
 pub const RANKED_TIER: &str = "2048/256";
 const MIN_REQUESTS: u64 = 3;
 
-/// Build submission.json for a finished run folder. Nothing is uploaded.
+/// Write the submission file for a finished run folder. Nothing is uploaded.
 pub fn prepare(folder: &Path) -> Result<std::path::PathBuf> {
     let mut doc: Value = serde_json::from_str(&fs::read_to_string(folder.join("result.json"))?)?;
     let requests = folder.join("requests.jsonl");
@@ -30,9 +30,54 @@ pub fn prepare(folder: &Path) -> Result<std::path::PathBuf> {
         "request_count": fs::read_to_string(&requests)?.lines().count(),
     });
     validate(&doc)?;
-    let out = folder.join("submission.json");
+    let out = folder.join(file_name(&doc));
     fs::write(&out, serde_json::to_string_pretty(&doc)?)?;
     Ok(out)
+}
+
+/// The only file name the arena accepts for a submission: run id, then the GPU, both reduced to
+/// safe characters. Nobody picks a name by hand, and one run can be submitted once.
+pub fn file_name(doc: &Value) -> String {
+    let safe = |s: &str, cap: usize| -> String {
+        let mut out = String::new();
+        for c in s.chars() {
+            if c.is_ascii_alphanumeric() {
+                out.push(c.to_ascii_lowercase());
+            } else if !out.ends_with('-') && !out.is_empty() {
+                out.push('-');
+            }
+        }
+        out.trim_end_matches('-').chars().take(cap).collect()
+    };
+    format!("{}-{}.json", safe(doc["run_id"].as_str().unwrap_or("run"), 40), safe(doc["gpu_label"].as_str().unwrap_or("gpu"), 40))
+}
+
+/// Name of the optional per-request records that go with a submission file.
+pub fn records_name(submission: &str) -> String {
+    format!("{}.requests.jsonl", submission.trim_end_matches(".json"))
+}
+
+/// Check optional request records against a submission: same digest, and the ranked medians can
+/// be recomputed from them. Records from before cells were labelled cannot be recomputed.
+fn reproduce(doc: &Value, records: &Path) -> Result<()> {
+    if doc["submission"]["requests_sha256"].as_str() != Some(engine::sha256_file(records)?.as_str()) {
+        bail!("the request records are not the ones the submission was made from");
+    }
+    let rows: Vec<Value> = fs::read_to_string(records)?.lines().filter(|l| !l.trim().is_empty()).map(serde_json::from_str).collect::<std::result::Result<_, _>>()?;
+    for c in doc["cells"].as_array().into_iter().flatten().filter(|c| c["status"] != "failed") {
+        let label = format!("{}/{}", c["model"].as_str().unwrap_or(""), c["backend"].as_str().unwrap_or(""));
+        let mut v: Vec<f64> = rows.iter().filter(|r| r["cell"] == label.as_str() && r["tier"] == RANKED_TIER && r["ok"] == true && r["warmup"] != true && r["concurrency"].is_null()).filter_map(|r| r["output_token_throughput_per_user"].as_f64()).collect();
+        v.sort_by(f64::total_cmp);
+        if v.is_empty() {
+            bail!("{label}: the request records have no labelled {RANKED_TIER} requests");
+        }
+        let median = if v.len() % 2 == 1 { v[v.len() / 2] } else { (v[v.len() / 2 - 1] + v[v.len() / 2]) / 2.0 };
+        let stated = c["single"][RANKED_TIER]["output_token_throughput_per_user"]["median"].as_f64().unwrap_or(f64::NAN);
+        if !((median - stated).abs() <= stated.abs() * 1e-6) {
+            bail!("{label}: the records give {median:.3} tokens/s, the submission says {stated:.3}");
+        }
+    }
+    Ok(())
 }
 
 /// Reject anything the leaderboard could not show honestly.
@@ -67,6 +112,12 @@ pub fn validate(doc: &Value) -> Result<()> {
         }
         if c["evidence"]["verdict"] == "unexpected_fallback" {
             bail!("{name}: the model was not on the GPU");
+        }
+        // The board compares machines, so every row must be the same request against the same
+        // settings. The digest is recomputed from the pinned registry and the default settings.
+        let default = registry::identity(c["identity"]["gpu"].as_str().unwrap_or(""), c["backend"].as_str().unwrap_or(""), c["model"].as_str().unwrap_or(""), &registry::ServerParams::default())?;
+        if c["digest"].as_str() != Some(registry::digest(&default).as_str()) {
+            bail!("{name}: not measured with the default settings and pinned files");
         }
         let tier = &c["single"][RANKED_TIER];
         if tier["request_count"].as_u64().unwrap_or(0) < MIN_REQUESTS || tier["output_token_throughput_per_user"]["median"].as_f64().map_or(true, |v| !(v > 0.0 && v < 100_000.0)) {
@@ -126,6 +177,30 @@ fn safe(s: &str, max: usize) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(max).collect()
 }
 
+/// Mark results far from what the same machine, model and backend usually gives. With fewer than
+/// three results there is no "usual", so nothing is marked. A mark asks for a second look; it
+/// does not remove the row.
+fn flag_outliers(rows: &mut [Value]) {
+    const MIN_GROUP: usize = 3;
+    const TOLERANCE: f64 = 0.25;
+    let key = |r: &Value| format!("{}|{}|{}|{}", r["gpu"], r["system"], r["model"], r["backend"]);
+    let mut groups: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
+    for r in rows.iter() {
+        if let Some(v) = r["tokens_per_second"].as_f64() {
+            groups.entry(key(r)).or_default().push(v);
+        }
+    }
+    for r in rows.iter_mut() {
+        let Some(group) = groups.get(&key(r)).filter(|g| g.len() >= MIN_GROUP) else { continue };
+        let mut g = group.clone();
+        g.sort_by(f64::total_cmp);
+        let median = if g.len() % 2 == 1 { g[g.len() / 2] } else { (g[g.len() / 2 - 1] + g[g.len() / 2]) / 2.0 };
+        if r["tokens_per_second"].as_f64().is_some_and(|v| (v - median).abs() > median * TOLERANCE) {
+            r["review"] = json!(true);
+        }
+    }
+}
+
 /// Read every *.json in `input`, write index.html, machines.html, compare.html, data.json and one
 /// report page per run.
 pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
@@ -135,10 +210,25 @@ pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
     files.sort();
     let (mut rows, mut failed, mut rejected, mut accepted) = (Vec::new(), Vec::new(), Vec::new(), 0usize);
     let (mut pages, mut ids) = (BTreeSet::new(), BTreeSet::new());
+    let mut run_ids: BTreeSet<String> = BTreeSet::new();
     for path in files {
         let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
         let doc = fs::read_to_string(&path).map_err(anyhow::Error::from).and_then(|t| Ok(serde_json::from_str::<Value>(&t)?)).and_then(|d| validate(&d).map(|_| d));
-        let doc = match doc {
+        let checked = doc.and_then(|d| {
+            if name != file_name(&d) {
+                bail!("the file must keep the name radeon-bench gave it, {}", file_name(&d));
+            }
+            if !run_ids.insert(d["run_id"].as_str().unwrap_or("").to_string()) {
+                bail!("this run is already on the board");
+            }
+            let records = input.join(records_name(&name));
+            let reproducible = records.is_file();
+            if reproducible {
+                reproduce(&d, &records)?;
+            }
+            Ok((d, reproducible))
+        });
+        let (doc, reproducible) = match checked {
             Ok(d) => d,
             Err(e) => {
                 rejected.push(format!("{name}: {e}"));
@@ -161,7 +251,7 @@ pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
             let common = json!({
                 "gpu": doc["gpu_label"], "system": system,
                 "kernel": doc["probe"]["system"]["kernel"], "model": c["model"], "backend": c["backend"], "date": doc["started_utc"].as_str().map(|d| d.chars().take(10).collect::<String>()),
-                "page": format!("runs/{page}.html"), "verified": verified.contains(&name), "preset": doc["preset"], "machine": machine,
+                "page": format!("runs/{page}.html"), "verified": verified.contains(&name), "reproducible": reproducible, "preset": doc["preset"], "machine": machine,
             });
             let mut row = common.clone();
             if c["status"] == "failed" {
@@ -188,6 +278,7 @@ pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
             rows.push(row);
         }
     }
+    flag_outliers(&mut rows);
     fs::write(output.join("index.html"), site::index(&rows, &failed, accepted))?;
     fs::write(output.join("machines.html"), site::machines(&rows, &failed))?;
     fs::write(output.join("compare.html"), site::compare(&rows))?;
@@ -205,7 +296,7 @@ mod tests {
             "probe": {"gpus": [{"pci_device": "0x1586"}], "system": {"vendor": "V", "product": "P", "kernel": "7.0"}},
             "submission": {"schema": SCHEMA, "requests_sha256": "a".repeat(64), "request_count": 9},
             "cells": [
-                {"model": "qwen3-8b-q4", "backend": "rocm", "status": "complete", "digest": "0123456789abcdef", "evidence": {"verdict": "full_offload"},
+                {"model": "qwen3-8b-q4", "backend": "rocm", "status": "complete", "identity": {"gpu": "g"}, "digest": registry::digest(&registry::identity("g", "rocm", "qwen3-8b-q4", &registry::ServerParams::default()).unwrap()), "evidence": {"verdict": "full_offload"},
                  "single": {"2048/256": {"request_count": 3, "output_token_throughput_per_user": {"median": tps}, "time_to_first_token": {"median": 1.7}}},
                  "concurrency": {"1": {"aggregate": {"output_token_throughput": 30.0}}, "8": {"aggregate": {"output_token_throughput": 120.0}}}},
                 {"model": "qwen3-8b-q4", "backend": "vulkan", "status": "failed", "failure": "out_of_memory", "single": {}, "concurrency": {}, "evidence": {}}
@@ -236,14 +327,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rb-arena-{}", std::process::id()));
         let (input, output) = (dir.join("in"), dir.join("out"));
         fs::create_dir_all(&input).unwrap();
-        fs::write(input.join("a.json"), sample(40.0).to_string()).unwrap();
+        let put = |doc: &Value| {
+            let name = file_name(doc);
+            fs::write(input.join(&name), doc.to_string()).unwrap();
+            name
+        };
+        put(&sample(40.0));
         let mut fast = sample(55.5);
         fast["run_id"] = json!("fast");
-        fs::write(input.join("b.json"), fast.to_string()).unwrap();
+        let fast_name = put(&fast);
         fs::write(input.join("bad.json"), "{}").unwrap();
-        fs::write(input.join("verified.txt"), "b.json\n").unwrap();
+        fs::write(input.join("renamed.json"), fast.to_string()).unwrap();
+        fs::write(input.join("verified.txt"), format!("{fast_name}\n")).unwrap();
         let (accepted, rejected) = build(&input, &output).unwrap();
-        assert_eq!((accepted, rejected.len()), (2, 1));
+        assert_eq!((accepted, rejected.len()), (2, 2));
+        assert!(rejected.iter().any(|r| r.starts_with("renamed.json") && r.contains("must keep the name")), "{rejected:?}");
         let html = fs::read_to_string(output.join("index.html")).unwrap();
         assert!(html.find("55.5").unwrap() < html.find("40.0").unwrap(), "faster run ranks first");
         assert!(html.contains("out_of_memory") && html.contains("120 <span class=sub>at 8") && html.matches("verified</span>").count() == 1);
@@ -260,7 +358,7 @@ mod tests {
         let mut doc = sample(40.0);
         doc["gpu_label"] = json!("</script><img src=x onerror=alert(1)>");
         doc["probe"]["system"]["product"] = json!("</script><script>alert(2)</script>");
-        fs::write(input.join("a.json"), doc.to_string()).unwrap();
+        fs::write(input.join(file_name(&doc)), doc.to_string()).unwrap();
         assert_eq!(build(&input, &output).unwrap().0, 1);
         for page in ["index.html", "machines.html", "compare.html"] {
             let html = fs::read_to_string(output.join(page)).unwrap();
@@ -268,5 +366,55 @@ mod tests {
             assert!(html.contains("onerror") && html.matches("<script").count() <= 3, "{page}: text is kept, as text");
         }
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn names_are_generated_and_settings_must_be_the_defaults() {
+        assert_eq!(file_name(&sample(40.0)), "20261221t000000z-abcd-x-radeon-8050s.json");
+        assert_eq!(records_name("a-b.json"), "a-b.requests.jsonl");
+        let mut tuned = sample(40.0);
+        let other = registry::ServerParams { batch: 4096, ..Default::default() };
+        tuned["cells"][0]["digest"] = json!(registry::digest(&registry::identity("g", "rocm", "qwen3-8b-q4", &other).unwrap()));
+        assert!(validate(&tuned).unwrap_err().to_string().contains("default settings"));
+    }
+
+    #[test]
+    fn records_make_a_run_reproducible_or_get_it_rejected() {
+        let dir = std::env::temp_dir().join(format!("rb-arena-r-{}", std::process::id()));
+        let (input, output) = (dir.join("in"), dir.join("out"));
+        fs::create_dir_all(&input).unwrap();
+        let line = |cell: &str, tps: f64, warmup: bool| json!({"cell": cell, "tier": RANKED_TIER, "ok": true, "warmup": warmup, "concurrency": null, "output_token_throughput_per_user": tps}).to_string();
+        let records = [line("qwen3-8b-q4/rocm", 39.0, false), line("qwen3-8b-q4/rocm", 40.0, false), line("qwen3-8b-q4/rocm", 44.0, false), line("qwen3-8b-q4/rocm", 99.0, true), line("other/rocm", 1.0, false)].join("\n");
+        let submit = |run: &str, tps: f64, text: &str| {
+            let mut doc = sample(tps);
+            doc["run_id"] = json!(run);
+            let file = input.join(records_name(&file_name(&doc)));
+            fs::write(&file, text).unwrap();
+            doc["submission"]["requests_sha256"] = json!(engine::sha256_file(&file).unwrap());
+            fs::write(input.join(file_name(&doc)), doc.to_string()).unwrap();
+        };
+        submit("honest", 40.0, &records);
+        submit("edited", 55.0, &format!("{records}\n"));
+        let mut swapped = sample(40.0);
+        swapped["run_id"] = json!("swapped");
+        fs::write(input.join(records_name(&file_name(&swapped))), &records).unwrap();
+        fs::write(input.join(file_name(&swapped)), swapped.to_string()).unwrap();
+        let (accepted, rejected) = build(&input, &output).unwrap();
+        assert_eq!(accepted, 1, "{rejected:?}");
+        assert!(rejected.iter().any(|r| r.contains("edited") && r.contains("the submission says 55")) && rejected.iter().any(|r| r.contains("swapped") && r.contains("not the ones")), "{rejected:?}");
+        let html = fs::read_to_string(output.join("index.html")).unwrap();
+        assert_eq!(html.matches("reproducible</span>").count(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_result_far_from_its_group_is_marked_not_removed() {
+        let row = |tps: f64| json!({"gpu": "g", "system": "s", "model": "m", "backend": "rocm", "tokens_per_second": tps});
+        let mut rows = vec![row(40.0), row(41.0), row(39.0), row(70.0)];
+        flag_outliers(&mut rows);
+        assert_eq!(rows.iter().map(|r| r["review"] == true).collect::<Vec<_>>(), [false, false, false, true]);
+        let mut few = vec![row(40.0), row(70.0)];
+        flag_outliers(&mut few);
+        assert!(few.iter().all(|r| r["review"].is_null()));
     }
 }

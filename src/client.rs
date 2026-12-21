@@ -16,6 +16,9 @@ pub struct Record {
     pub ok: bool,
     pub failure: Option<String>,
     pub warmup: bool,
+    /// `model/backend` of the cell the request belongs to; set when the run collects it.
+    #[serde(default)]
+    pub cell: Option<String>,
     pub tier: Option<String>,
     pub concurrency: Option<u32>,
     pub rep: Option<u32>,

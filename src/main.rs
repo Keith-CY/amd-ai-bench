@@ -28,6 +28,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+const ARENA_REPO: &str = "https://github.com/Keith-CY/radeon-bench";
+
 #[derive(Parser)]
 #[command(version, about = "Local AI benchmark for AMD Radeon and Ryzen AI systems on Linux")]
 struct Cli {
@@ -45,7 +47,7 @@ enum Cmd {
     Run(RunArgs),
     /// Rebuild report.html from a finished run folder
     Report { folder: PathBuf },
-    /// Check a finished run and write submission.json for the arena. Uploads nothing
+    /// Check a finished run and write its submission file for the arena. Uploads nothing
     Submit { folder: PathBuf },
     /// Build the static arena site from a folder of submission files
     Arena {
@@ -378,7 +380,12 @@ fn run(a: RunArgs) -> Result<()> {
                 let device = engine::choose_device(&engine::list_devices(&exe, &env)?, &build.device_prefix)?;
                 let weights = engine::model_files(model_id, &registry::model(model_id)?, &a.search, a.offline)?;
                 let ctx = Ctx { exe: &exe, env: &env, device: &device, weights: &weights, logs: &out.join("logs") };
-                let mut cell = measure(&ctx, &plan, &gpu, backend, model_id, !a.no_concurrency, &mut records)?;
+                let first = records.len();
+                let measured = measure(&ctx, &plan, &gpu, backend, model_id, !a.no_concurrency, &mut records);
+                for r in &mut records[first..] {
+                    r.cell = Some(format!("{model_id}/{backend}"));
+                }
+                let mut cell = measured?;
                 if cell["status"] == "complete" {
                     let wanted = |t: &str| a.tests.iter().any(|x| x == t) || a.preset == Preset::Standard;
                     // Each extra test reports its own failure and never invalidates the cell.
@@ -476,7 +483,19 @@ fn main() -> Result<()> {
             fs::write(folder.join("report.html"), report::render(&doc))?;
             println!("{}", folder.join("report.html").display());
         }
-        Cmd::Submit { folder } => println!("{}", arena::prepare(&folder)?.display()),
+        Cmd::Submit { folder } => {
+            let file = arena::prepare(&folder)?;
+            let name = file.file_name().unwrap_or_default().to_string_lossy().to_string();
+            println!("{}", file.display());
+            eprintln!("\nChecked. Nothing was uploaded. It holds the machine model, BIOS, kernel and driver versions and the");
+            eprintln!("measurements; no host name, serial number or user name. Read it before sending if you like.\n");
+            eprintln!("To add it to the arena, open a pull request against the arena-data branch that adds");
+            eprintln!("  submissions/{name}");
+            eprintln!("Keep the file name. In a browser:");
+            eprintln!("  {ARENA_REPO}/upload/arena-data/submissions");
+            eprintln!("\nOptional, to have the result marked reproducible: also add the per-request records as");
+            eprintln!("  submissions/{}   (a copy of {})", arena::records_name(&name), folder.join("requests.jsonl").display());
+        }
         Cmd::Arena { submissions, site, strict } => {
             let (accepted, rejected) = arena::build(&submissions, &site)?;
             for r in &rejected {
