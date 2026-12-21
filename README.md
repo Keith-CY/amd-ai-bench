@@ -68,11 +68,13 @@ radeon-bench probe                 # firmware, kernel, memory split, GPU, sensor
 radeon-bench models                # pinned models and whether each fits
 radeon-bench run                   # quick preset: about ten minutes per model
 radeon-bench run --preset standard # longer rounds, concurrency to 32, long inputs, soak, llama-bench
+radeon-bench run --tests openloop,conversation   # opt-in: fixed arrival rates, one growing chat
+radeon-bench run --models quant    # both precisions of the same model, compared in the report
 radeon-bench submit <run folder>   # check a run and write submission.json; uploads nothing
 radeon-bench arena <submissions> <site>   # build the static leaderboard
 ~~~
 
-All dependencies are pure Rust, so a C compiler is needed only as the linker for build scripts. Downloads use the system `curl`. The ROCm backend needs an extracted ROCm distribution, passed with `--rocm-runtime` or found as a `runtime-*` folder next to a `--search` path. Timing follows the metric definitions of NVIDIA AIPerf 0.15. Each cell records what the engine actually placed on the GPU, and a cell that fails is reported as failed, never rerun on another backend.
+All dependencies are pure Rust, so a C compiler is needed only as the linker for build scripts. Downloads use the system `curl`. The ROCm backend needs an extracted ROCm distribution, passed with `--rocm-runtime` or found as a `runtime-*` folder next to a `--search` path. When there is none, the distribution pinned for the GPU family in [`localbench/runtimes.json`](localbench/runtimes.json) is downloaded, checked against its SHA-256 and unpacked under `~/radeon-bench`; `--offline` forbids the download. The two opt-in tests, the precision comparison and the runtime download are unit-tested against a scripted server and have not yet run on the reference host. Timing follows the metric definitions of NVIDIA AIPerf 0.15. Each cell records what the engine actually placed on the GPU, and a cell that fails is reported as failed, never rerun on another backend.
 
 [`localbench/`](localbench/README.md) is the earlier Python prototype of the same core. The Rust tool reads its two registry files.
 
