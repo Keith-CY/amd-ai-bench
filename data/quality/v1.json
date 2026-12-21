@@ -1,0 +1,1971 @@
+{
+ "schema": "radeon-bench/quality-set/1",
+ "version": "v1",
+ "licence": "MIT, the licence of the radeon-bench repository this file ships in.",
+ "provenance": "Every question, answer option, code snippet and tool definition in this file was written for radeon-bench. Nothing is taken from an existing benchmark, dataset or other project.",
+ "purpose": "Detect whether a backend, quantization or driver combination changes a model's answers. Not a measure of how capable a model is: the questions are easy on purpose and graded by strict string rules.",
+ "categories": {
+  "knowledge": 30,
+  "maths": 30,
+  "logic": 30,
+  "code": 30,
+  "tool": 30
+ },
+ "kinds": {
+  "choice": {
+   "max_tokens": 24,
+   "instruction": "Answer the multiple-choice question. Reply with exactly one line of the form `Answer: X`, where X is the letter A, B, C or D. Write nothing else."
+  },
+  "number": {
+   "max_tokens": 200,
+   "instruction": "Solve the problem. You may show brief working in at most five short lines. End with a final line of the form `Answer: X`, where X is the number in digits only: no units, no thousands separators, no words."
+  },
+  "text": {
+   "max_tokens": 200,
+   "instruction": "Answer the question. You may reason briefly in at most five short lines. End with a final line of the form `Answer: X`, where X is the answer as one word, one letter or one number."
+  },
+  "exact": {
+   "max_tokens": 200,
+   "instruction": "Work out what the program prints. Do not rewrite it. You may reason briefly in at most five short lines. End with a final line of the form `Answer: X`, where X is exactly the text the program prints and nothing else."
+  },
+  "tool": {
+   "max_tokens": 160,
+   "instruction": "Carry out the request by calling exactly one of the provided tools, with every argument filled in. Do not reply in plain text."
+  }
+ },
+ "toolsets": {
+  "home": [
+   {
+    "type": "function",
+    "function": {
+     "name": "set_thermostat",
+     "description": "Set the target temperature of one room.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "room": {
+        "type": "string",
+        "enum": [
+         "living_room",
+         "bedroom",
+         "kitchen"
+        ],
+        "description": "Which room"
+       },
+       "celsius": {
+        "type": "integer",
+        "description": "Target temperature in degrees Celsius"
+       }
+      },
+      "required": [
+       "room",
+       "celsius"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "set_light",
+     "description": "Switch the light of one room on or off.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "room": {
+        "type": "string",
+        "enum": [
+         "living_room",
+         "bedroom",
+         "kitchen"
+        ],
+        "description": "Which room"
+       },
+       "on": {
+        "type": "boolean",
+        "description": "true to switch the light on, false to switch it off"
+       }
+      },
+      "required": [
+       "room",
+       "on"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "lock_door",
+     "description": "Lock or unlock one door of the house.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "door": {
+        "type": "string",
+        "enum": [
+         "front",
+         "back",
+         "garage"
+        ],
+        "description": "Which door"
+       },
+       "locked": {
+        "type": "boolean",
+        "description": "true to lock the door, false to unlock it"
+       }
+      },
+      "required": [
+       "door",
+       "locked"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "start_timer",
+     "description": "Start a countdown timer.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "minutes": {
+        "type": "integer",
+        "description": "Length of the timer in whole minutes"
+       },
+       "label": {
+        "type": "string",
+        "description": "Label of the timer, exactly as the user gave it"
+       }
+      },
+      "required": [
+       "minutes",
+       "label"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  ],
+  "office": [
+   {
+    "type": "function",
+    "function": {
+     "name": "create_event",
+     "description": "Create a calendar event.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "title": {
+        "type": "string",
+        "description": "Event title, exactly as the user gave it"
+       },
+       "date": {
+        "type": "string",
+        "description": "Date as YYYY-MM-DD"
+       },
+       "start_hour": {
+        "type": "integer",
+        "description": "Hour of the day the event starts, 0 to 23"
+       },
+       "duration_minutes": {
+        "type": "integer",
+        "description": "Length of the event in minutes"
+       }
+      },
+      "required": [
+       "title",
+       "date",
+       "start_hour",
+       "duration_minutes"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "send_message",
+     "description": "Send a short text message to one person.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "recipient": {
+        "type": "string",
+        "description": "First name of the person"
+       },
+       "text": {
+        "type": "string",
+        "description": "Message text, exactly as the user quoted it, without the quotation marks"
+       }
+      },
+      "required": [
+       "recipient",
+       "text"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "convert_currency",
+     "description": "Convert an amount of money from one currency to another.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "amount": {
+        "type": "number",
+        "description": "Amount in the source currency"
+       },
+       "from": {
+        "type": "string",
+        "enum": [
+         "USD",
+         "EUR",
+         "JPY",
+         "GBP"
+        ],
+        "description": "Source currency code"
+       },
+       "to": {
+        "type": "string",
+        "enum": [
+         "USD",
+         "EUR",
+         "JPY",
+         "GBP"
+        ],
+        "description": "Target currency code"
+       }
+      },
+      "required": [
+       "amount",
+       "from",
+       "to"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "search_files",
+     "description": "Search the user's files.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string",
+        "description": "Search text, exactly as the user quoted it, without the quotation marks"
+       },
+       "extension": {
+        "type": "string",
+        "enum": [
+         "pdf",
+         "txt",
+         "csv"
+        ],
+        "description": "File type to search"
+       },
+       "max_results": {
+        "type": "integer",
+        "description": "Largest number of results to return"
+       }
+      },
+      "required": [
+       "query",
+       "extension",
+       "max_results"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  ],
+  "utility": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "Get the current weather for a city.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string",
+        "description": "City name"
+       },
+       "unit": {
+        "type": "string",
+        "enum": [
+         "celsius",
+         "fahrenheit"
+        ],
+        "description": "Temperature unit"
+       }
+      },
+      "required": [
+       "city",
+       "unit"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "unit_convert",
+     "description": "Convert a length or a mass from one unit to another.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "value": {
+        "type": "number",
+        "description": "The quantity to convert"
+       },
+       "from_unit": {
+        "type": "string",
+        "enum": [
+         "km",
+         "mile",
+         "kg",
+         "lb"
+        ],
+        "description": "Unit of the given quantity"
+       },
+       "to_unit": {
+        "type": "string",
+        "enum": [
+         "km",
+         "mile",
+         "kg",
+         "lb"
+        ],
+        "description": "Unit to convert to"
+       }
+      },
+      "required": [
+       "value",
+       "from_unit",
+       "to_unit"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "set_alarm",
+     "description": "Set an alarm clock.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "hour": {
+        "type": "integer",
+        "description": "Hour in 24-hour time, 0 to 23"
+       },
+       "minute": {
+        "type": "integer",
+        "description": "Minute, 0 to 59"
+       },
+       "repeat": {
+        "type": "string",
+        "enum": [
+         "once",
+         "daily",
+         "weekdays"
+        ],
+        "description": "How often the alarm repeats"
+       }
+      },
+      "required": [
+       "hour",
+       "minute",
+       "repeat"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "translate",
+     "description": "Translate a short text.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string",
+        "description": "Text to translate, exactly as the user quoted it, without the quotation marks"
+       },
+       "target_language": {
+        "type": "string",
+        "enum": [
+         "en",
+         "ja",
+         "de",
+         "fr"
+        ],
+        "description": "Target language: en English, ja Japanese, de German, fr French"
+       }
+      },
+      "required": [
+       "text",
+       "target_language"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  ]
+ },
+ "items": [
+  {
+   "id": "knowledge-01",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "What is the chemical symbol for sodium?",
+   "choices": [
+    "K",
+    "Na",
+    "S",
+    "So"
+   ],
+   "answer": "B"
+  },
+  {
+   "id": "knowledge-02",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which planet's orbit is closest to the Sun?",
+   "choices": [
+    "Venus",
+    "Mars",
+    "Earth",
+    "Mercury"
+   ],
+   "answer": "D"
+  },
+  {
+   "id": "knowledge-03",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "How many sides does a hexagon have?",
+   "choices": [
+    "6",
+    "5",
+    "7",
+    "8"
+   ],
+   "answer": "A"
+  },
+  {
+   "id": "knowledge-04",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which gas makes up the largest share of Earth's atmosphere by volume?",
+   "choices": [
+    "Oxygen",
+    "Argon",
+    "Nitrogen",
+    "Carbon dioxide"
+   ],
+   "answer": "C"
+  },
+  {
+   "id": "knowledge-05",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which organ pumps blood around the human body?",
+   "choices": [
+    "Liver",
+    "Lung",
+    "Heart",
+    "Kidney"
+   ],
+   "answer": "C"
+  },
+  {
+   "id": "knowledge-06",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "At standard atmospheric pressure, at what temperature in degrees Celsius does pure water boil?",
+   "choices": [
+    "100",
+    "90",
+    "110",
+    "212"
+   ],
+   "answer": "A"
+  },
+  {
+   "id": "knowledge-07",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which is the largest ocean on Earth by surface area?",
+   "choices": [
+    "Atlantic Ocean",
+    "Indian Ocean",
+    "Arctic Ocean",
+    "Pacific Ocean"
+   ],
+   "answer": "D"
+  },
+  {
+   "id": "knowledge-08",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "What is the chemical formula of common table salt?",
+   "choices": [
+    "KCl",
+    "NaCl",
+    "NaOH",
+    "CaCO3"
+   ],
+   "answer": "B"
+  },
+  {
+   "id": "knowledge-09",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "How many chromosomes does a typical human body cell contain?",
+   "choices": [
+    "23",
+    "44",
+    "48",
+    "46"
+   ],
+   "answer": "D"
+  },
+  {
+   "id": "knowledge-10",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Who wrote the play \"Hamlet\"?",
+   "choices": [
+    "Christopher Marlowe",
+    "William Shakespeare",
+    "Ben Jonson",
+    "John Milton"
+   ],
+   "answer": "B"
+  },
+  {
+   "id": "knowledge-11",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "What is the SI base unit of electric current?",
+   "choices": [
+    "Volt",
+    "Ohm",
+    "Ampere",
+    "Watt"
+   ],
+   "answer": "C"
+  },
+  {
+   "id": "knowledge-12",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "What is the smallest prime number?",
+   "choices": [
+    "2",
+    "0",
+    "1",
+    "3"
+   ],
+   "answer": "A"
+  },
+  {
+   "id": "knowledge-13",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "On which continent is the Sahara desert?",
+   "choices": [
+    "Africa",
+    "Asia",
+    "South America",
+    "Australia"
+   ],
+   "answer": "A"
+  },
+  {
+   "id": "knowledge-14",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "What is the atomic number of carbon?",
+   "choices": [
+    "8",
+    "12",
+    "6",
+    "14"
+   ],
+   "answer": "C"
+  },
+  {
+   "id": "knowledge-15",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which is the longest bone in the human body?",
+   "choices": [
+    "Tibia",
+    "Femur",
+    "Humerus",
+    "Fibula"
+   ],
+   "answer": "B"
+  },
+  {
+   "id": "knowledge-16",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "What is the name of the process by which green plants use light to make glucose from carbon dioxide and water?",
+   "choices": [
+    "Respiration",
+    "Fermentation",
+    "Transpiration",
+    "Photosynthesis"
+   ],
+   "answer": "D"
+  },
+  {
+   "id": "knowledge-17",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "What is the capital city of Japan?",
+   "choices": [
+    "Kyoto",
+    "Tokyo",
+    "Osaka",
+    "Nagoya"
+   ],
+   "answer": "B"
+  },
+  {
+   "id": "knowledge-18",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "How is the decimal number 5 written in binary?",
+   "choices": [
+    "101",
+    "110",
+    "111",
+    "100"
+   ],
+   "answer": "A"
+  },
+  {
+   "id": "knowledge-19",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which mineral is the hardest on the Mohs scale?",
+   "choices": [
+    "Quartz",
+    "Corundum",
+    "Topaz",
+    "Diamond"
+   ],
+   "answer": "D"
+  },
+  {
+   "id": "knowledge-20",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which planet is the sixth from the Sun and has the most prominent ring system?",
+   "choices": [
+    "Jupiter",
+    "Uranus",
+    "Saturn",
+    "Neptune"
+   ],
+   "answer": "C"
+  },
+  {
+   "id": "knowledge-21",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which scientist set out three laws of motion in the book \"Principia\", published in 1687?",
+   "choices": [
+    "Galileo Galilei",
+    "Johannes Kepler",
+    "Isaac Newton",
+    "Gottfried Leibniz"
+   ],
+   "answer": "C"
+  },
+  {
+   "id": "knowledge-22",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which chemical element has the symbol Fe?",
+   "choices": [
+    "Fluorine",
+    "Lead",
+    "Tin",
+    "Iron"
+   ],
+   "answer": "D"
+  },
+  {
+   "id": "knowledge-23",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "In flat (Euclidean) geometry, what is the sum of the interior angles of a triangle, in degrees?",
+   "choices": [
+    "180",
+    "90",
+    "270",
+    "360"
+   ],
+   "answer": "A"
+  },
+  {
+   "id": "knowledge-24",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which particle found in atoms carries a negative electric charge?",
+   "choices": [
+    "Proton",
+    "Electron",
+    "Neutron",
+    "Nucleus"
+   ],
+   "answer": "B"
+  },
+  {
+   "id": "knowledge-25",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which HTTP status code means \"Not Found\"?",
+   "choices": [
+    "200",
+    "301",
+    "500",
+    "404"
+   ],
+   "answer": "D"
+  },
+  {
+   "id": "knowledge-26",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which is the largest planet in the Solar System?",
+   "choices": [
+    "Saturn",
+    "Neptune",
+    "Jupiter",
+    "Earth"
+   ],
+   "answer": "C"
+  },
+  {
+   "id": "knowledge-27",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which blood cells carry oxygen using haemoglobin?",
+   "choices": [
+    "White blood cells",
+    "Red blood cells",
+    "Platelets",
+    "Nerve cells"
+   ],
+   "answer": "B"
+  },
+  {
+   "id": "knowledge-28",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which Roman numeral stands for 50?",
+   "choices": [
+    "L",
+    "C",
+    "D",
+    "X"
+   ],
+   "answer": "A"
+  },
+  {
+   "id": "knowledge-29",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "In which year did humans first land on the Moon?",
+   "choices": [
+    "1969",
+    "1961",
+    "1965",
+    "1972"
+   ],
+   "answer": "A"
+  },
+  {
+   "id": "knowledge-30",
+   "category": "knowledge",
+   "kind": "choice",
+   "prompt": "Which composer wrote the Ninth Symphony whose final movement sets the \"Ode to Joy\"?",
+   "choices": [
+    "Wolfgang Amadeus Mozart",
+    "Ludwig van Beethoven",
+    "Johann Sebastian Bach",
+    "Joseph Haydn"
+   ],
+   "answer": "B"
+  },
+  {
+   "id": "maths-01",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is 17 × 23?",
+   "answer": "391"
+  },
+  {
+   "id": "maths-02",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is 1000 − 387?",
+   "answer": "613"
+  },
+  {
+   "id": "maths-03",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is 2.5 × 1.5?",
+   "answer": "3.75"
+  },
+  {
+   "id": "maths-04",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is 2 raised to the power 10?",
+   "answer": "1024"
+  },
+  {
+   "id": "maths-05",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is 15% of 240?",
+   "answer": "36"
+  },
+  {
+   "id": "maths-06",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "A train travels 180 km in 3 hours at a constant speed. How many kilometres does it travel in 5 hours at that speed?",
+   "answer": "300"
+  },
+  {
+   "id": "maths-07",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "A rectangle is 12 cm long and 7 cm wide. What is its area in square centimetres?",
+   "answer": "84"
+  },
+  {
+   "id": "maths-08",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is 15 − 40?",
+   "answer": "-25"
+  },
+  {
+   "id": "maths-09",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is the sum of all whole numbers from 1 to 20 inclusive?",
+   "answer": "210"
+  },
+  {
+   "id": "maths-10",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "Three identical pens cost 4.50 in total. How much do eight of these pens cost, in the same currency?",
+   "answer": "12"
+  },
+  {
+   "id": "maths-11",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is the remainder when 100 is divided by 7?",
+   "answer": "2"
+  },
+  {
+   "id": "maths-12",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is the arithmetic mean of 4, 8, 15, 16, 23 and 42?",
+   "answer": "18"
+  },
+  {
+   "id": "maths-13",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is 7! divided by 5!, where n! is the factorial of n?",
+   "answer": "42"
+  },
+  {
+   "id": "maths-14",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "Solve for x: 3x + 7 = 31.",
+   "answer": "8"
+  },
+  {
+   "id": "maths-15",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "How many minutes are there in 2.5 hours?",
+   "answer": "150"
+  },
+  {
+   "id": "maths-16",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "After a 20% discount an item costs 80. What was its price before the discount?",
+   "answer": "100"
+  },
+  {
+   "id": "maths-17",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is the greatest common divisor of 84 and 126?",
+   "answer": "42"
+  },
+  {
+   "id": "maths-18",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is the least common multiple of 8 and 12?",
+   "answer": "24"
+  },
+  {
+   "id": "maths-19",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is 0.25 × 64?",
+   "answer": "16"
+  },
+  {
+   "id": "maths-20",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "An empty tank holds 240 litres and fills at 16 litres per minute. How many minutes does it take to fill?",
+   "answer": "15"
+  },
+  {
+   "id": "maths-21",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is 45 + 67 + 89?",
+   "answer": "201"
+  },
+  {
+   "id": "maths-22",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is 13 squared minus 12 squared?",
+   "answer": "25"
+  },
+  {
+   "id": "maths-23",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "Tom has three times as many marbles as Ana. Together they have 48 marbles. How many marbles does Tom have?",
+   "answer": "36"
+  },
+  {
+   "id": "maths-24",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "How many metres are there in 3.5 kilometres?",
+   "answer": "3500"
+  },
+  {
+   "id": "maths-25",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "A recipe uses 250 g of flour to make 10 biscuits. How many grams of flour are needed for 36 biscuits?",
+   "answer": "900"
+  },
+  {
+   "id": "maths-26",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is the hexadecimal number FF in decimal?",
+   "answer": "255"
+  },
+  {
+   "id": "maths-27",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is the binary number 101101 in decimal?",
+   "answer": "45"
+  },
+  {
+   "id": "maths-28",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "What is (48 ÷ 6) × (7 − 3) + 5?",
+   "answer": "37"
+  },
+  {
+   "id": "maths-29",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "How many seconds are there in 1 hour and 15 minutes?",
+   "answer": "4500"
+  },
+  {
+   "id": "maths-30",
+   "category": "maths",
+   "kind": "number",
+   "prompt": "A cyclist rides 12 km at 24 km/h and then 18 km at 36 km/h. How many minutes does the whole ride take?",
+   "answer": "60"
+  },
+  {
+   "id": "logic-01",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "All dax are wugs. All wugs are feps. Is every dax a fep? Answer yes or no.",
+   "answer": [
+    "yes"
+   ]
+  },
+  {
+   "id": "logic-02",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Some cats are black. Tom is a cat. Does it follow with certainty that Tom is black? Answer yes or no.",
+   "answer": [
+    "no"
+   ]
+  },
+  {
+   "id": "logic-03",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Anna is taller than Ben. Ben is taller than Cara. Who is the shortest of the three? Answer with the name.",
+   "answer": [
+    "cara"
+   ]
+  },
+  {
+   "id": "logic-04",
+   "category": "logic",
+   "kind": "number",
+   "prompt": "What is the next number in the sequence 2, 4, 8, 16, ...?",
+   "answer": "32"
+  },
+  {
+   "id": "logic-05",
+   "category": "logic",
+   "kind": "number",
+   "prompt": "What is the next number in the sequence 3, 7, 11, 15, ...?",
+   "answer": "19"
+  },
+  {
+   "id": "logic-06",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Today is the day after Monday. Which day of the week is tomorrow? Answer with the name of the day.",
+   "answer": [
+    "wednesday"
+   ]
+  },
+  {
+   "id": "logic-07",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Town A is north of town B. Town C is south of town B. Is town A north of town C? Answer yes or no.",
+   "answer": [
+    "yes"
+   ]
+  },
+  {
+   "id": "logic-08",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "The red box is heavier than the blue box. The green box is lighter than the blue box. Which box is the heaviest? Answer with the colour.",
+   "answer": [
+    "red"
+   ]
+  },
+  {
+   "id": "logic-09",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "In a race, Dana finished before Eli, Eli finished before Finn, Gus finished before Dana, and Hal finished after Finn. Who finished first? Answer with the name.",
+   "answer": [
+    "gus"
+   ]
+  },
+  {
+   "id": "logic-10",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Four books are in one stack. The atlas lies directly on top of the novel. The diary lies directly below the novel. The manual lies directly on top of the atlas. Which book is at the bottom? Answer with one word.",
+   "answer": [
+    "diary"
+   ]
+  },
+  {
+   "id": "logic-11",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Every square is a rectangle. A certain shape is not a rectangle. Can that shape be a square? Answer yes or no.",
+   "answer": [
+    "no"
+   ]
+  },
+  {
+   "id": "logic-12",
+   "category": "logic",
+   "kind": "number",
+   "prompt": "What is the next number in the sequence 81, 27, 9, 3, ...?",
+   "answer": "1"
+  },
+  {
+   "id": "logic-13",
+   "category": "logic",
+   "kind": "number",
+   "prompt": "What is the next number in the sequence 1, 1, 2, 3, 5, 8, ...?",
+   "answer": "13"
+  },
+  {
+   "id": "logic-14",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Three of these are fruits and one is not: apple, banana, carrot, cherry. Which one is not a fruit? Answer with the word.",
+   "answer": [
+    "carrot"
+   ]
+  },
+  {
+   "id": "logic-15",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Three of these are flat shapes and one is a solid: circle, triangle, square, cube. Which one is the solid? Answer with the word.",
+   "answer": [
+    "cube"
+   ]
+  },
+  {
+   "id": "logic-16",
+   "category": "logic",
+   "kind": "number",
+   "prompt": "A farm has only chickens and cows. Together the animals have 10 heads and 28 legs. How many cows are there?",
+   "answer": "4"
+  },
+  {
+   "id": "logic-17",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Whenever it rains, the ground gets wet. The ground is not wet. Did it rain? Answer yes or no.",
+   "answer": [
+    "no"
+   ]
+  },
+  {
+   "id": "logic-18",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Whenever it rains, the ground gets wet. The ground is wet. Does it follow with certainty that it rained? Answer yes or no.",
+   "answer": [
+    "no"
+   ]
+  },
+  {
+   "id": "logic-19",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Mia is older than Noah. Noah is exactly the same age as Olga. Is Olga older than Mia? Answer yes or no.",
+   "answer": [
+    "no"
+   ]
+  },
+  {
+   "id": "logic-20",
+   "category": "logic",
+   "kind": "number",
+   "prompt": "An analogue clock shows exactly 3:00. What is the smaller angle between the hour hand and the minute hand, in degrees?",
+   "answer": "90"
+  },
+  {
+   "id": "logic-21",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "What is the next letter in the sequence A, C, E, G, ...? Answer with one letter.",
+   "answer": [
+    "i"
+   ]
+  },
+  {
+   "id": "logic-22",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "What is the next letter in the sequence Z, X, V, T, ...? Answer with one letter.",
+   "answer": [
+    "r"
+   ]
+  },
+  {
+   "id": "logic-23",
+   "category": "logic",
+   "kind": "number",
+   "prompt": "People stand in a single queue. Pat stands directly behind the 3rd person. Pat then swaps places with the person directly in front. Which position in the queue does Pat have now? Answer with the position number.",
+   "answer": "3"
+  },
+  {
+   "id": "logic-24",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Exactly one of three boxes A, B and C holds a coin. Box A is labelled \"The coin is in this box\". Box B is labelled \"The coin is not in this box\". Box C is labelled \"The coin is not in box A\". Exactly one of the three labels is true. Which box holds the coin? Answer with one letter.",
+   "answer": [
+    "b"
+   ]
+  },
+  {
+   "id": "logic-25",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Which day of the week comes two days before Friday? Answer with the name of the day.",
+   "answer": [
+    "wednesday"
+   ]
+  },
+  {
+   "id": "logic-26",
+   "category": "logic",
+   "kind": "number",
+   "prompt": "Lin is a girl. She has exactly 2 sisters and 1 brother. How many sisters does Lin's brother have?",
+   "answer": "3"
+  },
+  {
+   "id": "logic-27",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "Every key in a certain set is made of brass. Key K is made of steel. Does key K belong to the set? Answer yes or no.",
+   "answer": [
+    "no"
+   ]
+  },
+  {
+   "id": "logic-28",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "A lamp is lit only when all three of its switches are on. Switch 1 is on, switch 2 is off and switch 3 is on. Is the lamp lit? Answer yes or no.",
+   "answer": [
+    "no"
+   ]
+  },
+  {
+   "id": "logic-29",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "A lamp is lit when at least one of its two switches is on. Switch 1 is off and switch 2 is on. Is the lamp lit? Answer yes or no.",
+   "answer": [
+    "yes"
+   ]
+  },
+  {
+   "id": "logic-30",
+   "category": "logic",
+   "kind": "text",
+   "prompt": "The letters of the word STONE are written in reverse order. What is the second letter of the result? Answer with one letter.",
+   "answer": [
+    "n"
+   ]
+  },
+  {
+   "id": "code-01",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nprint(len(\"hello\"))\n```",
+   "answer": "5"
+  },
+  {
+   "id": "code-02",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nx = [1, 2, 3]\nx.append(4)\nprint(sum(x))\n```",
+   "answer": "10"
+  },
+  {
+   "id": "code-03",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nprint(7 // 2)\n```",
+   "answer": "3"
+  },
+  {
+   "id": "code-04",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nprint(\"ab\" * 3)\n```",
+   "answer": "ababab"
+  },
+  {
+   "id": "code-05",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\ns = \"benchmark\"\nprint(s[2:5])\n```",
+   "answer": "nch"
+  },
+  {
+   "id": "code-06",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nvalues = [3, 9, 2]\nprint(max(values) - min(values))\n```",
+   "answer": "7"
+  },
+  {
+   "id": "code-07",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nd = {\"a\": 1, \"b\": 2}\nd[\"a\"] += 5\nprint(d[\"a\"] + d[\"b\"])\n```",
+   "answer": "8"
+  },
+  {
+   "id": "code-08",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\ntotal = 0\nfor i in range(5):\n    total += i\nprint(total)\n```",
+   "answer": "10"
+  },
+  {
+   "id": "code-09",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\ndef f(n):\n    return n * n + 1\n\nprint(f(4))\n```",
+   "answer": "17"
+  },
+  {
+   "id": "code-10",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nprint(sorted([5, 1, 4])[1])\n```",
+   "answer": "4"
+  },
+  {
+   "id": "code-11",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nprint(\"radeon\".upper()[0:3])\n```",
+   "answer": "RAD"
+  },
+  {
+   "id": "code-12",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nprint(len(set([1, 2, 2, 3, 3, 3])))\n```",
+   "answer": "3"
+  },
+  {
+   "id": "code-13",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nx = 10\nwhile x > 3:\n    x -= 4\nprint(x)\n```",
+   "answer": "2"
+  },
+  {
+   "id": "code-14",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nprint(2 ** 3 ** 2)\n```",
+   "answer": "512"
+  },
+  {
+   "id": "code-15",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\na = [1, 2, 3]\nb = a\nb.append(4)\nprint(len(a))\n```",
+   "answer": "4"
+  },
+  {
+   "id": "code-16",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\ndef fact(n):\n    return 1 if n <= 1 else n * fact(n - 1)\n\nprint(fact(5))\n```",
+   "answer": "120"
+  },
+  {
+   "id": "code-17",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nprint([i * i for i in range(4)][-1])\n```",
+   "answer": "9"
+  },
+  {
+   "id": "code-18",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nprint(\"a,b,c\".split(\",\")[1])\n```",
+   "answer": "b"
+  },
+  {
+   "id": "code-19",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\ncount = 0\nfor ch in \"mississippi\":\n    if ch == \"s\":\n        count += 1\nprint(count)\n```",
+   "answer": "4"
+  },
+  {
+   "id": "code-20",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nprint(sum(range(2, 10, 3)))\n```",
+   "answer": "15"
+  },
+  {
+   "id": "code-21",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nx = 5\ny = x if x > 7 else x * 2\nprint(y)\n```",
+   "answer": "10"
+  },
+  {
+   "id": "code-22",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\nprint(\"-\".join([\"a\", \"b\", \"c\"]))\n```",
+   "answer": "a-b-c"
+  },
+  {
+   "id": "code-23",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\ndef g(a, b=2):\n    return a ** b\n\nprint(g(3))\n```",
+   "answer": "9"
+  },
+  {
+   "id": "code-24",
+   "category": "code",
+   "kind": "exact",
+   "prompt": "What does this Python 3 program print?\n\n```python\ntry:\n    int(\"x\")\nexcept ValueError:\n    print(\"bad\")\nelse:\n    print(\"ok\")\n```",
+   "answer": "bad"
+  },
+  {
+   "id": "code-25",
+   "category": "code",
+   "kind": "choice",
+   "prompt": "This function should return the sum of a list, but `total([1, 2, 3])` returns 1.\n\n```python\ndef total(xs):\n    s = 0\n    for x in xs:\n        s += x\n        return s\n```\n\nWhich single change makes it return 6?",
+   "choices": [
+    "Change `s = 0` to `s = 2`",
+    "Change `s += x` to `s = x`",
+    "Dedent `return s` by one level so that it runs after the loop",
+    "Rename `xs` to `values` everywhere"
+   ],
+   "answer": "C"
+  },
+  {
+   "id": "code-26",
+   "category": "code",
+   "kind": "choice",
+   "prompt": "This function should count the positive numbers in a list, but `count_pos([5, -1, 2])` returns 1.\n\n```python\ndef count_pos(xs):\n    c = 0\n    for i in range(1, len(xs)):\n        if xs[i] > 0:\n            c += 1\n    return c\n```\n\nWhich single change makes it return 2?",
+   "choices": [
+    "Change `range(1, len(xs))` to `range(len(xs))`",
+    "Change `xs[i] > 0` to `xs[i] < 0`",
+    "Change `c = 0` to `c = -1`",
+    "Change `range(1, len(xs))` to `range(2, len(xs))`"
+   ],
+   "answer": "A"
+  },
+  {
+   "id": "code-27",
+   "category": "code",
+   "kind": "choice",
+   "prompt": "This function should report whether a whole number is even, but `is_even(4)` returns False.\n\n```python\ndef is_even(n):\n    return n % 2 == 1\n```\n\nWhich single change makes `is_even(4)` return True?",
+   "choices": [
+    "Change `n % 2` to `n // 2`",
+    "Change `return` to `print`",
+    "Change `== 1` to `!= 0`",
+    "Change `== 1` to `== 0`"
+   ],
+   "answer": "D"
+  },
+  {
+   "id": "code-28",
+   "category": "code",
+   "kind": "choice",
+   "prompt": "This line raises a TypeError in Python 3:\n\n```python\nprint(\"Total: \" + 5)\n```\n\nWhich replacement prints `Total: 5`?",
+   "choices": [
+    "`print(\"Total: \" + int(5))`",
+    "`print(\"Total: \" + str(5))`",
+    "`print(\"Total: \" - 5)`",
+    "`print(\"Total: \" + [5])`"
+   ],
+   "answer": "B"
+  },
+  {
+   "id": "code-29",
+   "category": "code",
+   "kind": "choice",
+   "prompt": "This loop never stops:\n\n```python\ni = 0\nwhile i < 3:\n    print(i)\n```\n\nWhich single change makes it print 0, 1 and 2 and then stop?",
+   "choices": [
+    "Change `i < 3` to `i <= 3`",
+    "Change `i = 0` to `i = 1`",
+    "Add the line `i -= 1` inside the loop, after `print(i)`",
+    "Add the line `i += 1` inside the loop, after `print(i)`"
+   ],
+   "answer": "D"
+  },
+  {
+   "id": "code-30",
+   "category": "code",
+   "kind": "choice",
+   "prompt": "This program raises an IndexError:\n\n```python\nxs = [1, 2, 3]\nprint(xs[3])\n```\n\nWhich replacement for the second line prints the last element, 3?",
+   "choices": [
+    "`print(xs[-1])`",
+    "`print(xs[len(xs)])`",
+    "`print(xs[4])`",
+    "`print(xs[3:])`"
+   ],
+   "answer": "A"
+  },
+  {
+   "id": "tool-01",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Set the bedroom thermostat to 21 degrees Celsius.",
+   "toolset": "home",
+   "expect": {
+    "name": "set_thermostat",
+    "arguments": {
+     "room": "bedroom",
+     "celsius": 21
+    }
+   }
+  },
+  {
+   "id": "tool-02",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Turn off the kitchen light.",
+   "toolset": "home",
+   "expect": {
+    "name": "set_light",
+    "arguments": {
+     "room": "kitchen",
+     "on": false
+    }
+   }
+  },
+  {
+   "id": "tool-03",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Lock the garage door.",
+   "toolset": "home",
+   "expect": {
+    "name": "lock_door",
+    "arguments": {
+     "door": "garage",
+     "locked": true
+    }
+   }
+  },
+  {
+   "id": "tool-04",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Start a 12 minute timer labelled \"pasta\".",
+   "toolset": "home",
+   "expect": {
+    "name": "start_timer",
+    "arguments": {
+     "minutes": 12,
+     "label": "pasta"
+    }
+   }
+  },
+  {
+   "id": "tool-05",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Switch the living room light on.",
+   "toolset": "home",
+   "expect": {
+    "name": "set_light",
+    "arguments": {
+     "room": "living_room",
+     "on": true
+    }
+   }
+  },
+  {
+   "id": "tool-06",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Unlock the front door.",
+   "toolset": "home",
+   "expect": {
+    "name": "lock_door",
+    "arguments": {
+     "door": "front",
+     "locked": false
+    }
+   }
+  },
+  {
+   "id": "tool-07",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Make the kitchen 18 degrees Celsius.",
+   "toolset": "home",
+   "expect": {
+    "name": "set_thermostat",
+    "arguments": {
+     "room": "kitchen",
+     "celsius": 18
+    }
+   }
+  },
+  {
+   "id": "tool-08",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "I need a timer for three quarters of an hour, labelled \"laundry\".",
+   "toolset": "home",
+   "expect": {
+    "name": "start_timer",
+    "arguments": {
+     "minutes": 45,
+     "label": "laundry"
+    }
+   }
+  },
+  {
+   "id": "tool-09",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "It is too dark in the bedroom. Fix that with the light.",
+   "toolset": "home",
+   "expect": {
+    "name": "set_light",
+    "arguments": {
+     "room": "bedroom",
+     "on": true
+    }
+   }
+  },
+  {
+   "id": "tool-10",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Make sure nobody can come in through the back door.",
+   "toolset": "home",
+   "expect": {
+    "name": "lock_door",
+    "arguments": {
+     "door": "back",
+     "locked": true
+    }
+   }
+  },
+  {
+   "id": "tool-11",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Create a calendar event titled \"Design review\" on 2031-03-14, starting at 15:00 and lasting 45 minutes.",
+   "toolset": "office",
+   "expect": {
+    "name": "create_event",
+    "arguments": {
+     "title": "Design review",
+     "date": "2031-03-14",
+     "start_hour": 15,
+     "duration_minutes": 45
+    }
+   }
+  },
+  {
+   "id": "tool-12",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Send Priya the message \"Build passed\".",
+   "toolset": "office",
+   "expect": {
+    "name": "send_message",
+    "arguments": {
+     "recipient": "Priya",
+     "text": "Build passed"
+    }
+   }
+  },
+  {
+   "id": "tool-13",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Convert 250 US dollars to euros.",
+   "toolset": "office",
+   "expect": {
+    "name": "convert_currency",
+    "arguments": {
+     "amount": 250,
+     "from": "USD",
+     "to": "EUR"
+    }
+   }
+  },
+  {
+   "id": "tool-14",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Find at most 5 PDF files matching the query \"invoice\".",
+   "toolset": "office",
+   "expect": {
+    "name": "search_files",
+    "arguments": {
+     "query": "invoice",
+     "extension": "pdf",
+     "max_results": 5
+    }
+   }
+  },
+  {
+   "id": "tool-15",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "How many Japanese yen is 40 British pounds?",
+   "toolset": "office",
+   "expect": {
+    "name": "convert_currency",
+    "arguments": {
+     "amount": 40,
+     "from": "GBP",
+     "to": "JPY"
+    }
+   }
+  },
+  {
+   "id": "tool-16",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Put \"Team lunch\" in the calendar on 2030-11-02 from 12:00, lasting one and a half hours.",
+   "toolset": "office",
+   "expect": {
+    "name": "create_event",
+    "arguments": {
+     "title": "Team lunch",
+     "date": "2030-11-02",
+     "start_hour": 12,
+     "duration_minutes": 90
+    }
+   }
+  },
+  {
+   "id": "tool-17",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Look through CSV files for \"sensor log\" and return no more than 20 results.",
+   "toolset": "office",
+   "expect": {
+    "name": "search_files",
+    "arguments": {
+     "query": "sensor log",
+     "extension": "csv",
+     "max_results": 20
+    }
+   }
+  },
+  {
+   "id": "tool-18",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Tell Marco: \"Meeting moved to room 4\".",
+   "toolset": "office",
+   "expect": {
+    "name": "send_message",
+    "arguments": {
+     "recipient": "Marco",
+     "text": "Meeting moved to room 4"
+    }
+   }
+  },
+  {
+   "id": "tool-19",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Change 1200 yen into US dollars.",
+   "toolset": "office",
+   "expect": {
+    "name": "convert_currency",
+    "arguments": {
+     "amount": 1200,
+     "from": "JPY",
+     "to": "USD"
+    }
+   }
+  },
+  {
+   "id": "tool-20",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Search text files for \"TODO\" and give me up to 3 results.",
+   "toolset": "office",
+   "expect": {
+    "name": "search_files",
+    "arguments": {
+     "query": "TODO",
+     "extension": "txt",
+     "max_results": 3
+    }
+   }
+  },
+  {
+   "id": "tool-21",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "What is the weather in Lisbon, in Celsius?",
+   "toolset": "utility",
+   "expect": {
+    "name": "get_weather",
+    "arguments": {
+     "city": "Lisbon",
+     "unit": "celsius"
+    }
+   }
+  },
+  {
+   "id": "tool-22",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Convert 26 miles to kilometres.",
+   "toolset": "utility",
+   "expect": {
+    "name": "unit_convert",
+    "arguments": {
+     "value": 26,
+     "from_unit": "mile",
+     "to_unit": "km"
+    }
+   }
+  },
+  {
+   "id": "tool-23",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Set an alarm for 06:30 that repeats every day.",
+   "toolset": "utility",
+   "expect": {
+    "name": "set_alarm",
+    "arguments": {
+     "hour": 6,
+     "minute": 30,
+     "repeat": "daily"
+    }
+   }
+  },
+  {
+   "id": "tool-24",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Translate \"good morning\" into Japanese.",
+   "toolset": "utility",
+   "expect": {
+    "name": "translate",
+    "arguments": {
+     "text": "good morning",
+     "target_language": "ja"
+    }
+   }
+  },
+  {
+   "id": "tool-25",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Give me the weather for Nairobi in Fahrenheit.",
+   "toolset": "utility",
+   "expect": {
+    "name": "get_weather",
+    "arguments": {
+     "city": "Nairobi",
+     "unit": "fahrenheit"
+    }
+   }
+  },
+  {
+   "id": "tool-26",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "How many pounds is 70 kilograms?",
+   "toolset": "utility",
+   "expect": {
+    "name": "unit_convert",
+    "arguments": {
+     "value": 70,
+     "from_unit": "kg",
+     "to_unit": "lb"
+    }
+   }
+  },
+  {
+   "id": "tool-27",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Wake me at a quarter past seven in the morning on weekdays.",
+   "toolset": "utility",
+   "expect": {
+    "name": "set_alarm",
+    "arguments": {
+     "hour": 7,
+     "minute": 15,
+     "repeat": "weekdays"
+    }
+   }
+  },
+  {
+   "id": "tool-28",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Translate \"thank you\" into German.",
+   "toolset": "utility",
+   "expect": {
+    "name": "translate",
+    "arguments": {
+     "text": "thank you",
+     "target_language": "de"
+    }
+   }
+  },
+  {
+   "id": "tool-29",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Set a one-off alarm for 22:05.",
+   "toolset": "utility",
+   "expect": {
+    "name": "set_alarm",
+    "arguments": {
+     "hour": 22,
+     "minute": 5,
+     "repeat": "once"
+    }
+   }
+  },
+  {
+   "id": "tool-30",
+   "category": "tool",
+   "kind": "tool",
+   "prompt": "Convert 5 kilometres into miles.",
+   "toolset": "utility",
+   "expect": {
+    "name": "unit_convert",
+    "arguments": {
+     "value": 5,
+     "from_unit": "km",
+     "to_unit": "mile"
+    }
+   }
+  }
+ ]
+}

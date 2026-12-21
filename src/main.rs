@@ -5,6 +5,7 @@ mod client;
 mod engine;
 mod load;
 mod metrics;
+mod quality;
 mod registry;
 mod report;
 mod sensors;
@@ -83,7 +84,8 @@ struct RunArgs {
     #[arg(long)]
     no_concurrency: bool,
     /// Extra tests, comma separated: context (long inputs, cold and cached), sustained (ten-minute
-    /// soak), llamabench (the engine's own benchmark). The standard preset runs all three
+    /// soak), llamabench (the engine's own benchmark). The standard preset runs all three.
+    /// quality (150 graded questions, to compare answers across backends) runs only when named
     #[arg(long, value_delimiter = ',')]
     tests: Vec<String>,
     /// Largest input for the context test, in tokens
@@ -356,6 +358,9 @@ fn run(a: RunArgs) -> Result<()> {
                     }
                     if wanted("context") {
                         extra("context", workloads::context(&ctx, &tag_of(model_id, backend), a.max_context, &mut records));
+                    }
+                    if a.tests.iter().any(|t| t == "quality") {
+                        extra("quality", quality::run(&ctx, &tag_of(model_id, backend)));
                     }
                     if wanted("sustained") {
                         let secs = if a.preset == Preset::Quick { 180 } else { 600 };
