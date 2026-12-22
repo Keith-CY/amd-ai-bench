@@ -103,6 +103,24 @@ struct State {
     tps: f64,
     sensors: Sensors,
     snapshot: Option<PathBuf>,
+    /// Set while an image test runs: the panel shows pictures and denoising steps, not users and tokens.
+    image: Option<Image>,
+    /// The cell runs on the NPU: the panel shows what the NPU reports, with the GPU beside it.
+    npu: bool,
+    npu_name: String,
+}
+
+#[derive(Default, Clone)]
+struct Image {
+    /// Pictures asked for, the warm-up one included.
+    total: usize,
+    /// Seconds each finished picture took.
+    times: Vec<f64>,
+    step: u32,
+    steps: u32,
+    rate: f64,
+    note: String,
+    prompt: String,
 }
 
 #[derive(Default, Clone)]
@@ -112,6 +130,8 @@ struct Sensors {
     vram_total: Option<f64>,
     temp: Option<f64>,
     power: Option<f64>,
+    /// Share of the last second the NPU was powered on.
+    npu_awake: Option<f64>,
 }
 
 // ---------------------------------------------------------------- request path (hot)
@@ -216,7 +236,15 @@ pub fn cell(index: usize, total: usize, model: &str, backend: &str, steps: &[&st
         s.hist.clear();
         s.timed = None;
         s.users = 1;
+        s.image = None;
+        s.npu = backend.to_lowercase().contains("npu");
     });
+}
+
+/// Where an image test stands. `times` holds the seconds of each finished picture, `step` of
+/// `steps` is the denoising step of the one being drawn, `rate` its steps per second.
+pub fn image(total: usize, times: &[f64], step: u32, steps: u32, rate: f64, note: &str, prompt: &str) {
+    with(|s| s.image = Some(Image { total, times: times.to_vec(), step, steps, rate, note: note.to_string(), prompt: prompt.to_string() }));
 }
 
 /// Start a step. The one that was running is marked done.
@@ -341,7 +369,7 @@ fn restore_terminal() {
 pub fn start(mode: &str, theme: Theme, show_text: bool) -> bool {
     let tty = unsafe { libc::isatty(2) } == 1;
     let dumb = std::env::var("TERM").map_or(true, |t| t == "dumb");
-    let big_enough = size().is_some_and(|(c, r)| c >= 80 && r >= 22);
+    let big_enough = size().is_some_and(|(c, r)| (c >= 80 && r >= 22) || (c >= 60 && r >= 30));
     let on = match mode {
         "off" => false,
         "on" => true,
@@ -357,7 +385,11 @@ pub fn start(mode: &str, theme: Theme, show_text: bool) -> bool {
     if tty {
         unsafe {
             let mut t: libc::termios = std::mem::zeroed();
-            if libc::isatty(0) == 1 && libc::tcgetattr(0, &mut t) == 0 {
+            // Under `timeout`, or after `&`, this process is not the terminal's foreground job. Changing
+            // the terminal's mode or reading keys from there would suspend it, so it only draws.
+            let foreground = libc::tcgetpgrp(0) == libc::getpgrp();
+            libc::signal(libc::SIGTTOU, libc::SIG_IGN);
+            if foreground && libc::isatty(0) == 1 && libc::tcgetattr(0, &mut t) == 0 {
                 let _ = TERMIOS.set(t);
                 // Keys arrive one at a time and are not echoed. Ctrl-C still raises SIGINT.
                 t.c_lflag &= !(libc::ICANON | libc::ECHO);
@@ -465,6 +497,15 @@ fn draw_loop(tty: bool) {
     let mut ticks: VecDeque<(Instant, u64)> = VecDeque::new();
     let mut tick = 0u64;
     let mut out = String::new();
+    // The NPU has no load counter. Its driver does say how long it has been powered, which shows
+    // whether it is in use at all.
+    let npu_dir = (0..4).map(|i| PathBuf::from(format!("/sys/class/accel/accel{i}/device"))).find(|p| p.join("vbnv").exists());
+    let read = |p: PathBuf| std::fs::read_to_string(p).ok().map(|t| t.trim().to_string());
+    if let Some(d) = &npu_dir {
+        let name = format!("{} · firmware {}", read(d.join("vbnv")).unwrap_or_default(), read(d.join("fw_version")).unwrap_or_else(|| "unknown".into()));
+        with(|s| s.npu_name = name);
+    }
+    let mut npu_last: Option<(Instant, f64)> = None;
     loop {
         let quitting = QUIT.load(Relaxed);
         let now = Instant::now();
@@ -482,7 +523,13 @@ fn draw_loop(tty: bool) {
                 s.tps = if dt > 0.2 { (b.1 - a.1) as f64 / dt } else { 0.0 };
             }
             if tick % 4 == 0 {
+                if let Some(im) = &s.image {
+                    s.tps = im.rate;
+                }
                 s.hist.push_back(s.tps);
+                let awake = npu_dir.as_ref().and_then(|d| read(d.join("power/runtime_active_time"))).and_then(|t| t.parse::<f64>().ok()).map(|ms| (now, ms));
+                let npu_awake = awake.zip(npu_last).map(|((t1, a1), (t0, a0))| ((a1 - a0) / (t1.duration_since(t0).as_secs_f64() * 1000.0).max(1.0)).clamp(0.0, 1.0));
+                npu_last = awake;
                 while s.hist.len() > 240 {
                     s.hist.pop_front();
                 }
@@ -493,6 +540,7 @@ fn draw_loop(tty: bool) {
                     vram_total,
                     temp: v["gpu_temp_mc"].as_f64().map(|t| t / 1000.0),
                     power: v["soc_power_uw"].as_f64().map(|p| p / 1e6),
+                    npu_awake,
                 };
             }
             let page = PAGE.lock().unwrap().clone();
@@ -759,6 +807,10 @@ fn slot_view(i: usize) -> (u8, u32, u32) {
 }
 
 fn step_progress(s: &State) -> Option<(f64, String)> {
+    if let Some(im) = &s.image {
+        let done = im.times.len() as f64 + if im.times.len() < im.total { im.step as f64 / im.steps.max(1) as f64 } else { 0.0 };
+        return Some(((done / im.total.max(1) as f64).min(1.0), format!("image {}/{}", (im.times.len() + 1).min(im.total), im.total)));
+    }
     let (at, d) = s.timed?;
     let e = at.elapsed().min(d);
     Some((e.as_secs_f64() / d.as_secs_f64().max(0.001), format!("{}/{}", clock(e.as_secs()), clock(d.as_secs()))))
@@ -842,6 +894,36 @@ fn gpu_lines(s: &State, w: usize) -> Vec<String> {
     ]
 }
 
+/// What the NPU says about itself, with the GPU's load beside it: on an NPU run the GPU stays idle.
+fn npu_lines(s: &State, w: usize) -> Vec<String> {
+    let x = &s.sensors;
+    let row = |label: &str, frac: Option<f64>, r: &Ramp, text: String| match frac {
+        Some(f) => format!("{{d:{label}}} {} {text}", bar(f, w, r, '█', '░')),
+        None => format!("{{d:{label} {} not reported}}", "·".repeat(w)),
+    };
+    vec![
+        format!("{{d:chip }} {{b:{}}}", if s.npu_name.is_empty() { "not reported".to_string() } else { clean(&s.npu_name) }),
+        row("awake", x.npu_awake, &COOL, format!("{{b:{:>3.0}%}}", x.npu_awake.unwrap_or(0.0) * 100.0)),
+        row("gpu  ", x.busy.map(|b| b / 100.0), &HEAT, format!("{{b:{:>3.0}%}} {{d:should stay idle}}", x.busy.unwrap_or(0.0))),
+        row("power", x.power.map(|p| p / 140.0), &HEAT, format!("{{b:{:>3.0} W}}", x.power.unwrap_or(0.0))),
+    ]
+}
+
+/// One row per picture: how long it took, or how far the one being drawn has got.
+fn image_rows(im: &Image, n: usize) -> Vec<String> {
+    let first = (im.times.len() + 1).saturating_sub(n).min(im.total.saturating_sub(n));
+    (first..im.total.min(first + n))
+        .map(|i| {
+            let name = if i == 0 { "warm".to_string() } else { format!("{i:>4}") };
+            match im.times.get(i) {
+                Some(t) => format!("{{d:{name}}} {} {{b:{t:>5.1} s}}", bar(1.0, 18, &GREEN, '━', '╌')),
+                None if i == im.times.len() => format!("{{b:{name}}} {} {{y:{:>2}}}{{d:/{}}}", bar(im.step as f64 / im.steps.max(1) as f64, 18, &ORANGE, '━', '╌'), im.step, im.steps),
+                None => format!("{{d:{name}}} {} {{d:waiting}}", bar(0.0, 18, &ORANGE, '━', '╌')),
+            }
+        })
+        .collect()
+}
+
 fn engine_lines(s: &State) -> Vec<String> {
     s.engine.iter().map(|(k, t)| format!("{} {}", ["{g:✓}", "{y:!}", "{r:✗}"][(*k as usize).min(2)], clean(t))).collect()
 }
@@ -859,6 +941,11 @@ fn text_lines(w: usize, n: usize) -> Vec<String> {
 }
 
 fn summary(s: &State) -> String {
+    if let Some(im) = &s.image {
+        let best = im.times.iter().skip(1).cloned().fold(f64::NAN, f64::min);
+        let best = if best.is_nan() { String::new() } else { format!("  {{d:best}} {{b:{best:.1} s}}") };
+        return format!("{{b:{:.2}}} {{d:steps/s}}  {{d:done}} {{b:{}}}{{d:/{}}}{best}", im.rate, im.times.len(), im.total);
+    }
     let per = if s.users > 1 { format!("  {{b:{:.1}}} {{d:per user}}", s.tps / s.users as f64) } else { String::new() };
     format!("{{b:{:.1}}} {{d:tokens/s}}{per}  {{d:done}} {{b:{}}}  {{d:failed}} {}", s.tps, DONE.load(Relaxed), match FAILED.load(Relaxed) {
         0 => "{g:0}".to_string(),
@@ -879,6 +966,8 @@ fn keys_line(w: usize) -> String {
 fn frame(s: &State, theme: Theme, cols: usize, rows: usize) -> Vec<String> {
     let mut f = match theme {
         Theme::Panel if cols >= 116 && rows >= 19 => panel(s, rows),
+        // An upright or narrow window gets the same boxes stacked, not a cut-off wide layout.
+        Theme::Panel if cols >= 60 && rows >= 30 => tall(s, cols.min(100), rows),
         Theme::Score if cols >= 100 => score(s, cols.min(120)),
         _ => quiet(s, cols.min(112)),
     };
@@ -886,18 +975,8 @@ fn frame(s: &State, theme: Theme, cols: usize, rows: usize) -> Vec<String> {
     f
 }
 
-fn panel(s: &State, rows: usize) -> Vec<String> {
-    const W: usize = 116;
-    let mut out = vec![header(s, W, false)];
-    let (lo, hi) = scale(s);
-    let hist: Vec<f64> = s.hist.iter().cloned().collect();
-    let ch = braille(&hist, 44, 7, lo, hi, &ORANGE);
-    let mut chart: Vec<String> = ch.into_iter().enumerate().map(|(i, r)| format!("{{d:{}}}{r}", match i {
-        0 => format!("{hi:>3.0}"),
-        6 => format!("{lo:>3.0}"),
-        _ => "   ".into(),
-    })).collect();
-    chart.push(summary(s));
+/// One row per simulated user, eight at most.
+fn user_rows(s: &State) -> Vec<String> {
     let shown = s.users.min(8);
     let mut users: Vec<String> = (0..shown)
         .map(|i| {
@@ -913,16 +992,110 @@ fn panel(s: &State, rows: usize) -> Vec<String> {
     if s.users > 8 {
         users[7] = format!("{{d:and {} more, {} of them writing}}", s.users - 7, (7..s.users).filter(|&i| slot_view(i).0 == 2).count());
     }
+    users
+}
+
+/// The panel for a narrow or upright window: the same boxes, one under another.
+fn tall(s: &State, w: usize, rows: usize) -> Vec<String> {
+    let elapsed = s.started.map_or(0, |t| t.elapsed().as_secs());
+    let done = overall(s);
+    let left = if done > 0.03 { format!("about {} left", clock((elapsed as f64 * (1.0 - done) / done) as u64)) } else { "estimating".to_string() };
+    let mut out = vec![
+        pad(&format!(" {{r:◆}} {{b:amd-ai-bench}}  {{b:{}}} {{d:on}} {{o:{}}}", clean(&s.model), clean(&s.backend)), w),
+        pad(&format!(" {{d:cell {} of {}  elapsed}} {{b:{}}}  {{d:{left}}}  {} {{b:{:.0}%}}", s.cell.0, s.cell.1, clock(elapsed), bar(done, 10, &GREEN, '━', '━'), done * 100.0), w),
+    ];
+    let (lo, hi) = scale(s);
+    let hist: Vec<f64> = s.hist.iter().cloned().collect();
+    let cw = w.saturating_sub(8);
+    let mut chart: Vec<String> = braille(&hist[hist.len().saturating_sub(cw * 2)..], cw, 5, lo, hi, &ORANGE).into_iter().enumerate().map(|(i, r)| format!("{{d:{}}}{r}", match i {
+        0 => format!("{hi:>3.0}"),
+        4 => format!("{lo:>3.0}"),
+        _ => "   ".into(),
+    })).collect();
+    chart.push(summary(s));
+    let lines: usize = s.steps.iter().map(|x| 1 + x.subs.len()).sum();
+    let sh = (lines + 2).clamp(4, if rows >= 44 { 10 } else if rows >= 34 { 6 } else { 4 });
+    let n = s.steps.iter().position(|x| x.state == 1).map_or(String::new(), |i| format!("{} of {}", i + 1, s.steps.len()));
+    out.extend(boxed(" steps ", &n, rail(s, sh), w, sh));
+    out.extend(boxed(if s.image.is_some() { " denoising steps per second, live " } else { " tokens per second, live " }, "", chart, w, 6));
+    let keep = if rows >= 40 { 8 } else { 4 };
+    match &s.image {
+        Some(im) => {
+            let r = image_rows(im, keep);
+            let h = r.len();
+            out.extend(boxed(" pictures ", &clean(&im.note), r, w, h));
+        }
+        None => {
+            let mut r = user_rows(s);
+            if r.len() > keep {
+                r.truncate(keep - 1);
+                r.push(format!("{{d:and {} more}}", s.users - (keep - 1)));
+            }
+            let h = r.len();
+            out.extend(boxed(&if s.users == 1 { " 1 user ".to_string() } else { format!(" {} users ", s.users) }, "", r, w, h));
+        }
+    }
+    let bw = w.saturating_sub(36).clamp(8, 24);
+    match s.npu {
+        true => out.extend(boxed(" npu ", "awake = powered on", npu_lines(s, bw.min(18)), w, 4)),
+        false => out.extend(boxed(" gpu ", "", gpu_lines(s, bw), w, 4)),
+    }
+    // What is left of the window goes to the engine's facts, then to the text.
+    let facts = engine_lines(s);
+    if !facts.is_empty() && out.len() + facts.len() + 3 <= rows {
+        let h = facts.len();
+        out.extend(boxed(" engine ", "", facts, w, h));
+    }
+    if out.len() + 6 <= rows {
+        let tw = w.saturating_sub(4).max(10);
+        match &s.image {
+            Some(im) => {
+                let p: Vec<char> = clean(&im.prompt).chars().collect();
+                out.extend(boxed(" the prompt ", "", p.chunks(tw).take(3).map(|c| c.iter().collect()).collect(), w, 3));
+            }
+            None => out.extend(boxed(" what user 1 is reading ", "", if SHOW_TEXT.load(Relaxed) { text_lines(tw, 3) } else { vec!["{d:hidden, press o to show}".into()] }, w, 3)),
+        }
+    }
+    out.truncate(rows.saturating_sub(1));
+    out.push(pad(" {k: q } {d:stop after cell}  {k: o } {d:text}  {k: t } {d:theme}  {k: ctrl-c } {d:stop}", w));
+    out
+}
+
+fn panel(s: &State, rows: usize) -> Vec<String> {
+    const W: usize = 116;
+    let mut out = vec![header(s, W, false)];
+    let (lo, hi) = scale(s);
+    let hist: Vec<f64> = s.hist.iter().cloned().collect();
+    let ch = braille(&hist, 44, 7, lo, hi, &ORANGE);
+    let mut chart: Vec<String> = ch.into_iter().enumerate().map(|(i, r)| format!("{{d:{}}}{r}", match i {
+        0 => format!("{hi:>3.0}"),
+        6 => format!("{lo:>3.0}"),
+        _ => "   ".into(),
+    })).collect();
+    chart.push(summary(s));
+    let users = user_rows(s);
     let title = if s.users == 1 { " 1 user ".to_string() } else { format!(" {} users ", s.users) };
-    let right = hjoin(boxed(" tokens per second, live ", "last 88 s", chart, 52, 8), boxed(&title, "", users, 36, 8));
-    let lower = hjoin(boxed(" gpu ", "", gpu_lines(s, 24), 52, 4), boxed(" engine ", "", engine_lines(s), 36, 4));
+    let right = match &s.image {
+        Some(im) => hjoin(boxed(" denoising steps per second, live ", "last 88 s", chart, 52, 8), boxed(" pictures ", &clean(&im.note), image_rows(im, 8), 36, 8)),
+        None => hjoin(boxed(" tokens per second, live ", "last 88 s", chart, 52, 8), boxed(&title, "", users, 36, 8)),
+    };
+    let lower = match s.npu {
+        true => hjoin(boxed(" npu ", "awake = powered on, not load", npu_lines(s, 18), 52, 4), boxed(" engine ", "", engine_lines(s), 36, 4)),
+        false => hjoin(boxed(" gpu ", "", gpu_lines(s, 24), 52, 4), boxed(" engine ", "", engine_lines(s), 36, 4)),
+    };
     let right: Vec<String> = right.into_iter().chain(lower).collect();
     let n = s.steps.iter().position(|x| x.state == 1).map_or(String::new(), |i| format!("{} of {}", i + 1, s.steps.len()));
     out.extend(hjoin(boxed(" steps ", &n, rail(s, 14), 28, 14), right));
     if rows >= 24 {
-        let text = if SHOW_TEXT.load(Relaxed) { text_lines(56, 3) } else { vec!["{d:hidden, press o to show}".into()] };
         let events: Vec<String> = s.events.iter().take(3).map(|e| clean(e)).collect();
-        out.extend(hjoin(boxed(" what user 1 is reading ", "", text, 60, 3), boxed(" latest ", "", events, 56, 3)));
+        let left = match &s.image {
+            Some(im) => {
+                let p: Vec<char> = clean(&im.prompt).chars().collect();
+                boxed(" the prompt, the same for every picture ", "", p.chunks(56).take(3).map(|c| c.iter().collect()).collect(), 60, 3)
+            }
+            None => boxed(" what user 1 is reading ", "", if SHOW_TEXT.load(Relaxed) { text_lines(56, 3) } else { vec!["{d:hidden, press o to show}".into()] }, 60, 3),
+        };
+        out.extend(hjoin(left, boxed(" latest ", "", events, 56, 3)));
     }
     out.push(keys_line(W));
     out
@@ -956,7 +1129,7 @@ fn quiet(s: &State, w: usize) -> Vec<String> {
         format!("  {{d:NOW}}      {{b:{}}}   {{d:{}}}", clean(&s.model), clean(&s.backend)),
         format!("  {{d:TEST}}     {}{progress}", now.map_or("starting".to_string(), |n| clean(&n.name))),
         String::new(),
-        format!("  {}   {{d:tokens per second, live}}", digits[0]),
+        format!("  {}   {{d:{}, live}}", digits[0], if s.image.is_some() { "denoising steps per second" } else { "tokens per second" }),
         format!("  {}   {{o:{spark}}}", digits[1]),
         format!("  {}   {{d:{} done · {} failed}}", digits[2], DONE.load(Relaxed), FAILED.load(Relaxed)),
         String::new(),
@@ -1132,6 +1305,38 @@ pub fn demo(seconds: u64) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_image_and_npu_views_fit_the_panel() {
+        let mut s = sample_state();
+        s.image = Some(Image { total: 4, times: vec![5.9, 6.1], step: 12, steps: 20, rate: 3.45, note: "512 × 512, 20 steps".into(), prompt: "a lighthouse on a rocky coast at sunset, oil painting".into() });
+        s.npu = true;
+        s.npu_name = "RyzenAI-npu5 · firmware 1.1.2.65".into();
+        s.sensors.npu_awake = Some(1.0);
+        s.sensors.busy = Some(2.0);
+        let f = panel(&s, 40);
+        assert!(f.iter().all(|l| vis(l) == 116), "{:?}", f.iter().map(|l| vis(l)).collect::<Vec<_>>());
+        let all = f.join("\n");
+        for want in ["pictures", "warm", "12", "3.45", "image 3/4", "lighthouse", "RyzenAI-npu5", "should stay idle"] {
+            assert!(all.contains(want), "{want} missing");
+        }
+        assert_eq!(step_progress(&s).unwrap().0, (2.0 + 0.6) / 4.0);
+    }
+
+    #[test]
+    fn an_upright_window_gets_stacked_boxes_that_fit() {
+        let mut s = sample_state();
+        for (cols, rows) in [(60, 30), (72, 48), (90, 60), (100, 34)] {
+            let f = frame(&s, Theme::Panel, cols, rows);
+            assert!(f.len() <= rows && f.iter().all(|l| vis(l) == cols.min(100)), "{cols}x{rows}: {:?}", f.iter().map(|l| vis(l)).collect::<Vec<_>>());
+            let all = f.join("\n");
+            assert!(all.contains("steps") && all.contains("users") && all.contains("gpu") && all.contains("stop"), "{cols}x{rows}");
+        }
+        s.image = Some(Image { total: 4, times: vec![5.9], step: 3, steps: 20, rate: 3.4, note: "512 × 512".into(), prompt: "a lighthouse".into() });
+        s.npu = true;
+        let f = frame(&s, Theme::Panel, 64, 50);
+        assert!(f.iter().all(|l| vis(l) == 64) && f.join("\n").contains("pictures") && f.join("\n").contains("awake"));
+    }
+
     fn sample_state() -> State {
         let mut s = State { model: "qwen4-35b-a3b-q4".into(), backend: "llama.cpp · Vulkan".into(), cell: (4, 8), users: 8, started: Some(Instant::now()), tps: 67.2, ..Default::default() };
         s.steps = ["load", "speed", "several users", "soak"].iter().map(|n| Step { name: n.to_string(), weight: 1.0, ..Default::default() }).collect();
@@ -1143,7 +1348,7 @@ mod tests {
         s.engine = vec![(0, "all 41 layers on the GPU".into()), (1, "a {brace} and a tab\t stay harmless".into())];
         s.events.push_front("4 users: 61.2 tokens/s in total".into());
         s.timed = Some((Instant::now(), Duration::from_secs(240)));
-        s.sensors = Sensors { busy: Some(99.0), vram_used: Some(22.0 * 1073741824.0), vram_total: Some(96.0 * 1073741824.0), temp: Some(71.0), power: Some(89.0) };
+        s.sensors = Sensors { busy: Some(99.0), vram_used: Some(22.0 * 1073741824.0), vram_total: Some(96.0 * 1073741824.0), temp: Some(71.0), power: Some(89.0), npu_awake: None };
         s
     }
 

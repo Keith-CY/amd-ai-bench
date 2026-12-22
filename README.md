@@ -82,13 +82,50 @@ amd-ai-bench demo                                # preview the dashboard with ma
 amd-ai-bench run --yes                           # skip the page that shows the plan (models, engines, time) before a run
 amd-ai-bench run --also-endpoint http://localhost:11434/v1   # after the built-in engines, also measure a server you started
 amd-ai-bench status                              # one line about the run in progress; `watch` follows it read-only, `top` shows only the GPU counters
+amd-ai-bench summary <run folder>  # show a finished run's summary page again; rewrites card.svg and table.md
 amd-ai-bench submit <run folder>   # check a run and write its arena submission file; uploads nothing
 amd-ai-bench arena <submissions> <site>   # build the static leaderboard
 ~~~
 
 With `--endpoint` the tool measures the model a local server is hosting, so any engine and any model can be compared on the same machine. The server must be on this machine and report token counts. The engine is recognised where it can be (llama.cpp, Ollama, FastFlowLM, LM Studio, vLLM); `--endpoint-name` names it otherwise, and `--endpoint-channel rocm|vulkan|cpu|npu` says how it reaches the hardware. A result is listed as engine and channel, for example `ollama · ROCm` or `fastflowlm · NPU`. What the tool cannot read from another engine's log is shown as that engine's own claim, not as a verified fact.
 
-In a terminal of at least 80 by 22 characters a run shows a live dashboard: the steps of the current model with their results, a live tokens-per-second chart, one row per simulated user, the GPU counters, what the engine did and the text being written. `q` stops after the current model, `t` switches the look, `o` hides the text. When output goes to a file or a pipe the tool prints one plain line per result, as before. The dashboard redraws four times a second on its own thread and the request path only updates a few counters; its live figure is an on-screen estimate, and every reported number still comes from the request records.
+### What a run looks like
+
+All but the last two pictures were captured from a real terminal on the reference host, a Radeon 8050S with 96 GiB. The colours are the terminal's own.
+
+Before a run, a page shows what will be measured and how long it takes. `a` adds a model file or a Hugging Face model, `e` adds a llama.cpp build of your own or a server that is already running:
+
+![The plan page](docs/screenshots/plan.png)
+
+During a run: the steps of the current model, tokens per second, one row per simulated user, the GPU counters, what the engine did and the text being written:
+
+![The live dashboard with eight users](docs/screenshots/live.png)
+
+A server you started is measured the same way. Here Ollama, left at its defaults, answers one user at a time:
+
+![A run against Ollama](docs/screenshots/server.png)
+
+The image test has its own view: one row per picture, the denoising step of the one being drawn, steps per second and the prompt.
+
+![The image generation view](docs/screenshots/image.png)
+
+A model on the NPU has its own counters. The NPU has no load figure, so the view shows whether it is powered on, with the GPU's load beside it: on an NPU run the GPU should stay idle.
+
+![The NPU view](docs/screenshots/npu.png)
+
+After a run: the comparison, what is worth saying about it, and the files. `amd-ai-bench summary <run folder>` shows this page again.
+
+![The summary page](docs/screenshots/summary.png)
+
+`card.svg` is written next to the report, 1200 by 675, for a post:
+
+![The share card](docs/screenshots/card.png)
+
+The last two pictures use the made-up numbers of `amd-ai-bench demo`. A narrow or upright window gets the same boxes one under another, and `--theme score` and `--theme quiet` are two other looks ([score](docs/screenshots/theme-score.png), [quiet](docs/screenshots/theme-quiet.png)):
+
+![The dashboard in a narrow window](docs/screenshots/narrow.png)
+
+The dashboard needs a terminal of at least 80 by 22 characters, or 60 by 30 for an upright window. At 116 columns or more the boxes sit side by side; in a narrower window of 30 rows or more they are stacked; otherwise the quiet look is used. Text in a terminal is drawn by the terminal, so it is as sharp as the screen. `q` stops after the current model, `t` switches the look, `o` hides the text. When output goes to a file or a pipe, or the window is smaller than that, the tool prints one plain line per result. When the tool is not the terminal's foreground job, for example under `timeout`, it draws but does not read keys. The dashboard redraws four times a second on its own thread and the request path only updates a few counters; its live figure is an on-screen estimate, and every reported number still comes from the request records.
 
 All dependencies are pure Rust, so a C compiler is needed only as the linker for build scripts. Downloads use the system `curl`. The ROCm backend needs an extracted ROCm distribution, passed with `--rocm-runtime` or found as a `runtime-*` folder next to a `--search` path. When there is none, the distribution pinned for the GPU family in [`localbench/runtimes.json`](localbench/runtimes.json) is downloaded, checked against its SHA-256 and unpacked under `~/amd-ai-bench`; `--offline` forbids the download. The two opt-in tests, the precision comparison and the runtime download are unit-tested against a scripted server and have not yet run on the reference host. Timing follows the metric definitions of NVIDIA AIPerf 0.15. Each cell records what the engine actually placed on the GPU, and a cell that fails is reported as failed, never rerun on another backend.
 

@@ -135,12 +135,48 @@ pub fn markdown(doc: &Value) -> String {
 }
 
 /// The summary page for a terminal `w` columns wide.
+/// How an image engine reaches the hardware, as a reader says it.
+fn channel(backend: &str) -> String {
+    match backend {
+        "rocm" => "ROCm".into(),
+        "vulkan" => "Vulkan".into(),
+        other => clean(other),
+    }
+}
+
+/// The image test's results, one line per model and engine. The header line comes first.
+fn picture_rows(doc: &Value, name_w: usize) -> Vec<String> {
+    let entries: Vec<&Value> = doc["image_generation"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    let each = |e: &Value| e["seconds_per_image"]["median"].as_f64();
+    let slowest = entries.iter().filter_map(|e| each(e)).fold(0.1, f64::max);
+    let mut out = vec![format!("{{d:{}{}{}{}{}{}}}", pad("model · reached through", name_w + 2), pad("seconds each", 24), pad("steps/s", 9), pad("first", 9), pad("power", 8), "energy each")];
+    for e in entries {
+        let backend = e["backend"].as_str().unwrap_or("");
+        let label = pad(&format!("{} · {}", clean(e["model"].as_str().unwrap_or("")), channel(backend)), name_w + 2);
+        if e["status"] != "complete" {
+            out.push(format!("{label}{{r:did not finish}}"));
+            continue;
+        }
+        out.push(format!(
+            "{label}{} {{b:{:>5}}}  {}{}{}{}",
+            bar(each(e).unwrap_or(0.0) / slowest, 16, ramp_of(backend), '█', ' '),
+            num(each(e), 2, ""),
+            pad(&num(e["steps_per_second"]["median"].as_f64(), 2, ""), 9),
+            pad(&num(e["first_image_seconds"].as_f64(), 1, " s"), 9),
+            pad(&num(e["energy"]["mean_power_w"].as_f64(), 0, " W"), 8),
+            num(e["energy"]["joules_per_image"].as_f64(), 0, " J")
+        ));
+    }
+    out
+}
+
 pub fn summary(doc: &Value, folder: &str, w: usize, copied: bool) -> Vec<String> {
     let w = w.clamp(80, 116);
     let rows = rows(doc);
     let top = rows.iter().filter_map(|r| r.tps).fold(1.0, f64::max);
-    let done = rows.iter().filter(|r| r.ok).count();
-    let mut out = vec![pad(&format!(" {{r:◆}} {{b:amd-ai-bench}}  {{g:finished}}  {{b:{}}}  {{d:{} of {} cells complete · run {}}}", clean(doc["gpu_label"].as_str().unwrap_or("")), done, rows.len(), clean(doc["run_id"].as_str().unwrap_or(""))), w)];
+    let images: Vec<&Value> = doc["image_generation"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    let done = rows.iter().filter(|r| r.ok).count() + images.iter().filter(|e| e["status"] == "complete").count();
+    let mut out = vec![pad(&format!(" {{r:◆}} {{b:amd-ai-bench}}  {{g:finished}}  {{b:{}}}  {{d:{} of {} cells complete · run {}}}", clean(doc["gpu_label"].as_str().unwrap_or("")), done, rows.len() + images.len(), clean(doc["run_id"].as_str().unwrap_or(""))), w)];
     let name_w = w.saturating_sub(86).clamp(18, 28);
     let barw = 16;
     let mut table = vec![format!("{{d:{}{}{}{}{}{}{}}}", pad("model · engine", name_w + 2), pad("tokens/s", barw + 8), pad("first", 9), pad("power", 8), pad("per W", 7), pad("score", 7), "where it ran")];
@@ -167,8 +203,42 @@ pub fn summary(doc: &Value, folder: &str, w: usize, copied: bool) -> Vec<String>
         ));
     }
     let h = table.len();
-    out.extend(boxed(" tokens per second · one user, 2,048 in, 256 out ", "", table, w, h));
-    let say: Vec<String> = findings(&rows).into_iter().map(|(k, t)| format!("{} {}", ["{g:●}", "{y:●}"][k as usize % 2], clean(&t))).collect();
+    if !rows.is_empty() {
+        out.extend(boxed(" tokens per second · one user, 2,048 in, 256 out ", "", table, w, h));
+    }
+    let pictures = picture_rows(doc, name_w);
+    if pictures.len() > 1 {
+        let h = pictures.len();
+        out.extend(boxed(" pictures · seconds each, same prompt and seeds ", "", pictures, w, h));
+    }
+    let mut found = findings(&rows);
+    // Pictures: name the quicker engine when the gap is real.
+    let mut timed: Vec<(f64, &str)> = images.iter().filter(|e| e["status"] == "complete").filter_map(|e| Some((e["seconds_per_image"]["median"].as_f64()?, e["backend"].as_str()?))).collect();
+    timed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    if let [(fast, a), (slow, b), ..] = timed[..] {
+        if slow / fast >= 1.03 {
+            found.push((0, format!("pictures: {} takes {fast:.1} s each, {:.0}% less time than {}", channel(a), (1.0 - fast / slow) * 100.0, channel(b))));
+        }
+    }
+    // A finding longer than its box goes on to a second line; it is never cut.
+    let room = (w * 58 / 100).saturating_sub(6).max(20);
+    let mut say: Vec<String> = Vec::new();
+    for (k, t) in found {
+        let mut line = String::new();
+        let mut first = true;
+        for word in clean(&t).split(' ') {
+            if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > room {
+                say.push(format!("{} {line}", if first { ["{g:●}", "{y:●}"][k as usize % 2] } else { " " }));
+                first = false;
+                line.clear();
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        say.push(format!("{} {line}", if first { ["{g:●}", "{y:●}"][k as usize % 2] } else { " " }));
+    }
     let files = vec![
         "{b:report.html}   {d:the full report}".to_string(),
         "{b:card.svg}      {d:1200 × 675, for a post}".to_string(),
@@ -403,7 +473,7 @@ pub fn card_svg(doc: &Value, with_site: bool) -> String {
             let _ = write!(s, r##"<text x="{x}" y="540" fill="#8f9aaa" font-size="20">{k}</text><text x="{x}" y="578" fill="#f3f5f7" font-size="32" font-weight="700">{}</text>"##, xml(v));
         }
     }
-    let _ = write!(s, r##"<text x="64" y="636" fill="#5d6673" font-size="18">amd-ai-bench {} · one user, 2,048 tokens in, 256 out · package power, not outlet</text>{}</svg>"##, xml(doc["tool_version"].as_str().unwrap_or("")), if with_site { format!(r##"<text x="1136" y="96" fill="#8f9aaa" font-size="22" text-anchor="end">{SITE}</text>"##) } else { String::new() });
+    let _ = write!(s, r##"<text x="64" y="636" fill="#5d6673" font-size="18">amd-ai-bench {} · one user, 2,048 in, 256 out · package power</text>{}</svg>"##, xml(doc["tool_version"].as_str().unwrap_or("")), if with_site { format!(r##"<text x="1136" y="636" fill="#8f9aaa" font-size="18" text-anchor="end">{SITE}</text>"##) } else { String::new() });
     s
 }
 

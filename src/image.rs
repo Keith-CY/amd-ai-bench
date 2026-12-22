@@ -226,6 +226,9 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, ck: &Checkpoint) ->
             .spawn()
             .context("could not start the image engine")?;
         // The log is followed while the engine works, to learn when the warm-up image ended.
+        let note = format!("{0} × {0}, {STEPS} steps", ck.side);
+        let mut ticks = 0u32;
+        crate::ui::image(total as usize, &[], 0, STEPS, 0.0, &note, PROMPT);
         let mut warm_end: Option<f64> = None;
         let status = loop {
             if let Some(s) = child.try_wait()? {
@@ -239,10 +242,18 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, ck: &Checkpoint) ->
             if warm_end.is_none() && fs::read_to_string(&log_path).is_ok_and(|t| t.contains("DGL execution completed")) {
                 warm_end = Some(started.elapsed().as_secs_f64());
             }
+            ticks += 1;
+            if ticks % 5 == 0 {
+                // Twice a second, for the dashboard: which picture, which step, how fast.
+                let p = progress(&fs::read_to_string(&log_path).unwrap_or_default());
+                crate::ui::image(total as usize, &p.0, p.1, STEPS, p.2, &note, PROMPT);
+            }
             std::thread::sleep(Duration::from_millis(100));
         };
         let ended = started.elapsed().as_secs_f64();
         let text = fs::read_to_string(&log_path).unwrap_or_default();
+        let p = progress(&text);
+        crate::ui::image(total as usize, &p.0, 0, STEPS, 0.0, &note, PROMPT);
         if !status.success() {
             let kind = if Regex::new(r"(?i)out of memory|failed to allocate|ErrorOutOfDeviceMemory")?.is_match(&text) { "out_of_memory" } else { "unsupported" };
             return fail(kind, format!("the image engine exited with {status}"));
@@ -311,12 +322,38 @@ pub struct Block<'a> {
     pub plan: Plan,
 }
 
+fn clean_device(d: &str) -> String {
+    d.chars().take(32).collect()
+}
+
+/// From the engine's log so far: seconds of each finished picture, the step the next one is at,
+/// and its steps per second. The step is 0 between pictures.
+pub fn progress(log: &str) -> (Vec<f64>, u32, f64) {
+    let done = stages(log).whole;
+    let tail = log.rfind("completed in").map_or(log, |i| &log[i..]);
+    let bar = Regex::new(r"(\d+)/(\d+) - +([0-9.]+)(it/s|s/it)").expect("regex");
+    match bar.captures_iter(tail).last() {
+        Some(c) => {
+            let rate: f64 = c[3].parse().unwrap_or(0.0);
+            (done, c[1].parse().unwrap_or(0), if &c[4] == "s/it" && rate > 0.0 { 1.0 / rate } else { rate })
+        }
+        None => (done, 0, 0.0),
+    }
+}
+
 /// Every checkpoint on every backend, one entry each. A failure is a result, never a fallback.
 pub fn run(b: &Block) -> Vec<Value> {
     let mut entries = Vec::new();
     for ck in &CHECKPOINTS {
         for backend in b.backends {
             crate::say!("\n{} on {backend} (image generation)", ck.id);
+            let channel = match backend.as_str() {
+                "rocm" => "ROCm",
+                "vulkan" => "Vulkan",
+                other => other,
+            };
+            crate::ui::cell(entries.len() + 1, CHECKPOINTS.len() * b.backends.len(), ck.id, &format!("stable-diffusion.cpp · {channel}"), &["get ready", "draw"]);
+            crate::ui::step("get ready");
             let prepared = (|| -> Result<Value> {
                 let build = build(backend)?;
                 let exe = engine_binary(&build, b.search, b.offline)?;
@@ -326,12 +363,20 @@ pub fn run(b: &Block) -> Vec<Value> {
                 let file = FileEntry { path: Some(ck.file.into()), name: None, size: ck.size, sha256: ck.sha256.into(), url: None };
                 let url = format!("https://huggingface.co/{}/resolve/{}/{}", ck.repo, ck.revision, ck.file);
                 let weights = engine::obtain(&file, &url, &engine::home().join("models").join(ck.id).join(ck.file), b.search, b.offline)?;
+                crate::ui::engine(vec![(0, clean_device(&device)), (0, format!("{SAMPLER}, guidance {GUIDANCE}")), (0, "fixed seeds, 1 warm-up picture".into())]);
+                crate::ui::step("draw");
                 measure(&Ctx { exe: &exe, env: &env, device: &device, weights: &weights, logs: &b.out.join("logs"), images: &b.out.join("images") }, &b.plan, b.gpu, backend, ck)
             })();
             let mut entry = prepared.unwrap_or_else(|e| json!({"protocol": PROTOCOL, "status": "failed", "failure": failure_of(&e), "detail": e.to_string()}));
             match entry["status"].as_str() {
-                Some("complete") => crate::say!("  {:.2} s per image, {:.1} steps/s, first image {:.2} s", entry["seconds_per_image"]["median"].as_f64().unwrap_or(f64::NAN), entry["steps_per_second"]["median"].as_f64().unwrap_or(f64::NAN), entry["first_image_seconds"].as_f64().unwrap_or(f64::NAN)),
-                _ => crate::say!("  failed: {}", entry["detail"].as_str().unwrap_or("")),
+                Some("complete") => {
+                    crate::ui::result(&format!("{:.1} s each", entry["seconds_per_image"]["median"].as_f64().unwrap_or(f64::NAN)), true);
+                    crate::say!("  {:.2} s per image, {:.1} steps/s, first image {:.2} s", entry["seconds_per_image"]["median"].as_f64().unwrap_or(f64::NAN), entry["steps_per_second"]["median"].as_f64().unwrap_or(f64::NAN), entry["first_image_seconds"].as_f64().unwrap_or(f64::NAN))
+                }
+                _ => {
+                    crate::ui::result("failed", false);
+                    crate::say!("  failed: {}", entry["detail"].as_str().unwrap_or(""))
+                }
             }
             entry["model"] = json!(ck.id);
             entry["model_name"] = json!(ck.name);
@@ -345,6 +390,14 @@ pub fn run(b: &Block) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_reads_the_picture_and_step_from_a_partial_log() {
+        let log = "[I] sampling started: method=euler_a, steps=20\n  |==>  |  1/20 -   1.71it/s\x1b[K  |=====>  | 20/20 -   3.40it/s\n[I] sample completed in 5.88 s\n[I] vae_decode completed in 0.31 s\n[I] DGL execution completed in 6.40 s\n[I] sampling started\n  |==>  |  1/20 -   3.45it/s\x1b[K  |=====>  |  7/20 -   2.00s/it";
+        assert_eq!(progress(log), (vec![6.40], 7, 0.5));
+        assert_eq!(progress("loading weights"), (vec![], 0, 0.0));
+        assert_eq!(progress(&log[..log.rfind("[I] sampling started").unwrap()]), (vec![6.40], 0, 0.0));
+    }
 
     #[test]
     fn reads_stage_times_in_both_units() {

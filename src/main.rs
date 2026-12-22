@@ -72,6 +72,8 @@ enum Cmd {
     Top,
     /// Rebuild report.html from a finished run folder
     Report { folder: PathBuf },
+    /// Show the summary page of a finished run again, and rewrite its card.svg and table.md
+    Summary { folder: PathBuf },
     /// Check a finished run and write its submission file for the arena. Uploads nothing
     Submit { folder: PathBuf },
     /// Build the static arena site from a folder of submission files
@@ -843,6 +845,14 @@ fn main() -> Result<()> {
             let doc: Value = serde_json::from_str(&fs::read_to_string(folder.join("result.json"))?)?;
             fs::write(folder.join("report.html"), report::render(&doc))?;
             println!("{}", folder.join("report.html").display());
+        }
+        Cmd::Summary { folder } => {
+            let doc: Value = serde_json::from_str(&fs::read_to_string(folder.join("result.json")).context("no result.json in that folder")?)?;
+            let with_site = std::env::var_os("AMD_AI_BENCH_CARD_NO_URL").is_none();
+            screens::write_files(&doc, &folder, with_site)?;
+            ui::start("auto", ui::Theme::Panel, false);
+            screens::show_summary(&doc, &folder, with_site);
+            ui::finish();
         }
         Cmd::Submit { folder } => {
             let file = arena::prepare(&folder)?;
