@@ -16,8 +16,10 @@ where
     let counter = AtomicU32::new(0);
     let records = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
-        for _ in 0..concurrency {
-            scope.spawn(|| {
+        let (send, counter, records) = (&send, &counter, &records);
+        for worker in 0..concurrency {
+            scope.spawn(move || {
+                crate::ui::set_slot(worker as usize);
                 while Instant::now() < stop_at {
                     let index = counter.fetch_add(1, Ordering::SeqCst);
                     let mut r = send(index, origin);

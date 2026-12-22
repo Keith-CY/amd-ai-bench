@@ -161,7 +161,7 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
     let mut h = head("Radeon Arena", CSP_SCRIPT, "index.html");
     let _ = write!(
         h,
-        "<p class=sub>Local AI speed on AMD Radeon and Ryzen AI systems, measured with radeon-bench. The built-in engine is llama.cpp {}; other engines are measured as the user runs them. {accepted} run{} · ranked on one user sending 2,048 tokens and receiving 256.</p><p class=sub>Results are self-reported unless marked verified. Every row links to its full report, including what the engine actually placed on the GPU.</p>",
+        "<p class=sub>Local AI speed on AMD Radeon and Ryzen AI systems, measured with amd-ai-bench. The built-in engine is llama.cpp {}; other engines are measured as the user runs them. {accepted} run{} · ranked on one user sending 2,048 tokens and receiving 256.</p><p class=sub>Results are self-reported unless marked verified. Every row links to its full report, including what the engine actually placed on the GPU.</p>",
         esc(&registry::engine().source_tag),
         if accepted == 1 { "" } else { "s" }
     );
@@ -261,8 +261,8 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
 }
 
 const ADD: &str = "<h2 id=add>Add your result</h2><div class=card><ol class=steps>\
-<li><b>Run.</b> On the machine, run <code>radeon-bench run</code>. The quick preset is enough for a row here; <code>--preset standard</code> adds long inputs, more clients and a sustained load.</li>\
-<li><b>Submit.</b> Run <code>radeon-bench submit &lt;run folder&gt;</code>. It checks the run, writes the submission file into that folder and prints its name. Nothing is uploaded.</li>\
+<li><b>Run.</b> On the machine, run <code>amd-ai-bench run</code>. The quick preset is enough for a row here; <code>--preset standard</code> adds long inputs, more clients and a sustained load.</li>\
+<li><b>Submit.</b> Run <code>amd-ai-bench submit &lt;run folder&gt;</code>. It checks the run, writes the submission file into that folder and prints its name. Nothing is uploaded.</li>\
 <li><b>Pull request.</b> Add the file, under the name it was given, to <code>submissions/</code> on the <code>arena-data</code> branch and open a pull request against that branch. Only runs with the default settings are listed. A check validates the file; once merged, the site rebuilds.</li>\
 </ol><p><b>What the file contains:</b> the machine model, BIOS, kernel and driver versions, and the measurements with a digest of the request records.</p>\
 <p><b>What it does not contain:</b> no host name, no serial number, no user name. It is a plain JSON file, so you can read it before sending it. Everything on the <code>arena-data</code> branch is public.</p>\

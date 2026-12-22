@@ -46,7 +46,7 @@ pub fn sources() -> Vec<(String, PathBuf)> {
     out
 }
 
-fn sample(sources: &[(String, PathBuf)], t: f64) -> Value {
+pub fn sample(sources: &[(String, PathBuf)], t: f64) -> Value {
     let mut row = Map::new();
     row.insert("t".into(), json!((t * 1000.0).round() / 1000.0));
     for (key, path) in sources {

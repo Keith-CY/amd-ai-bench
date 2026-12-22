@@ -316,7 +316,7 @@ pub fn run(b: &Block) -> Vec<Value> {
     let mut entries = Vec::new();
     for ck in &CHECKPOINTS {
         for backend in b.backends {
-            eprintln!("\n{} on {backend} (image generation)", ck.id);
+            crate::say!("\n{} on {backend} (image generation)", ck.id);
             let prepared = (|| -> Result<Value> {
                 let build = build(backend)?;
                 let exe = engine_binary(&build, b.search, b.offline)?;
@@ -330,8 +330,8 @@ pub fn run(b: &Block) -> Vec<Value> {
             })();
             let mut entry = prepared.unwrap_or_else(|e| json!({"protocol": PROTOCOL, "status": "failed", "failure": failure_of(&e), "detail": e.to_string()}));
             match entry["status"].as_str() {
-                Some("complete") => eprintln!("  {:.2} s per image, {:.1} steps/s, first image {:.2} s", entry["seconds_per_image"]["median"].as_f64().unwrap_or(f64::NAN), entry["steps_per_second"]["median"].as_f64().unwrap_or(f64::NAN), entry["first_image_seconds"].as_f64().unwrap_or(f64::NAN)),
-                _ => eprintln!("  failed: {}", entry["detail"].as_str().unwrap_or("")),
+                Some("complete") => crate::say!("  {:.2} s per image, {:.1} steps/s, first image {:.2} s", entry["seconds_per_image"]["median"].as_f64().unwrap_or(f64::NAN), entry["steps_per_second"]["median"].as_f64().unwrap_or(f64::NAN), entry["first_image_seconds"].as_f64().unwrap_or(f64::NAN)),
+                _ => crate::say!("  failed: {}", entry["detail"].as_str().unwrap_or("")),
             }
             entry["model"] = json!(ck.id);
             entry["model_name"] = json!(ck.name);

@@ -10,8 +10,8 @@ use serde_json::{json, Map, Value};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-const CONTEXT_SIZES: [u64; 6] = [512, 2048, 8192, 32768, 65536, 131072];
-const CONTEXT_OUTPUT: u64 = 128;
+pub const CONTEXT_SIZES: [u64; 6] = [512, 2048, 8192, 32768, 65536, 131072];
+pub const CONTEXT_OUTPUT: u64 = 128;
 
 fn trained_context(port: u16) -> Option<u64> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build();
@@ -43,7 +43,8 @@ pub fn context(ctx: &Ctx, tag: &str, max_input: u64, records: &mut Vec<Record>) 
         let mut warm: Vec<Record> = (0..2).map(|_| client::judge_cached(ask_cached(port, &prompt, CONTEXT_OUTPUT, origin), size, CONTEXT_OUTPUT)).collect();
         let c = metrics::aggregate(&cold.iter().collect::<Vec<_>>());
         let w = metrics::aggregate(&warm.iter().collect::<Vec<_>>());
-        eprintln!("  {tag} context {size}: first token cold {:.2} s, cached {:.2} s", c.time_to_first_token.median.unwrap_or(f64::NAN), w.time_to_first_token.median.unwrap_or(f64::NAN));
+        crate::say!("  {tag} context {size}: first token cold {:.2} s, cached {:.2} s", c.time_to_first_token.median.unwrap_or(f64::NAN), w.time_to_first_token.median.unwrap_or(f64::NAN));
+        crate::ui::sub(&format!("{size} in"), &format!("{:.1}s {:.2}s", c.time_to_first_token.median.unwrap_or(f64::NAN), w.time_to_first_token.median.unwrap_or(f64::NAN)));
         out.insert(size.to_string(), json!({"cold": c, "cached": w, "cached_tokens": warm.iter().filter_map(|r| r.server_cache_n).max()}));
         for (list, label) in [(&mut cold, "cold"), (&mut warm, "cached")] {
             for r in list.iter_mut() {
@@ -93,7 +94,7 @@ pub fn sustained(ctx: &Ctx, tag: &str, duration: Duration) -> Result<Value> {
     let (initial, steady) = (mean(&filled[..3]), mean(&filled[filled.len() - 6..]));
     let retention = steady / initial;
     let verdict = if retention >= 0.95 { "stable" } else if retention >= 0.85 { "mild slowdown" } else { "slowdown" };
-    eprintln!("  {tag} sustained: {initial:.1} → {steady:.1} tokens/s ({:.1}% kept, {verdict})", retention * 100.0);
+    crate::say!("  {tag} sustained: {initial:.1} → {steady:.1} tokens/s ({:.1}% kept, {verdict})", retention * 100.0);
     Ok(json!({
         "status": "complete",
         "seconds": duration.as_secs(),
@@ -173,7 +174,7 @@ pub fn sweep(ctx: &Ctx, tag: &str) -> Result<Value> {
         }
     }
     let best = settings.iter().filter(|s| s["gpu_layers"].as_i64().unwrap_or(0) > 0).filter_map(|s| Some((s["generate_tokens_per_second"].as_f64()?, s))).max_by(|a, b| a.0.total_cmp(&b.0)).map(|b| b.1.clone());
-    eprintln!("  {tag} settings scan: {} settings, fastest generation with {} threads and batch {}", settings.len(), best.as_ref().map_or(Value::Null, |b| b["threads"].clone()), best.as_ref().map_or(Value::Null, |b| b["batch"].clone()));
+    crate::say!("  {tag} settings scan: {} settings, fastest generation with {} threads and batch {}", settings.len(), best.as_ref().map_or(Value::Null, |b| b["threads"].clone()), best.as_ref().map_or(Value::Null, |b| b["batch"].clone()));
     Ok(json!({"status": "complete", "default": {"threads": THREADS, "batch": ServerParams::default().batch}, "settings": settings, "fastest_generation": best, "cpu_baseline": cpu_baseline}))
 }
 
@@ -217,7 +218,7 @@ pub fn llamabench(ctx: &Ctx, tag: &str) -> Result<Value> {
             out.insert(name, json!({"tokens_per_second": row["avg_ts"], "stddev": row["stddev_ts"]}));
         }
     }
-    eprintln!("  {tag} llama-bench: {}", out.iter().map(|(k, v)| format!("{k} {:.1}", v["tokens_per_second"].as_f64().unwrap_or(0.0))).collect::<Vec<_>>().join(", "));
+    crate::say!("  {tag} llama-bench: {}", out.iter().map(|(k, v)| format!("{k} {:.1}", v["tokens_per_second"].as_f64().unwrap_or(0.0))).collect::<Vec<_>>().join(", "));
     Ok(json!({"status": "complete", "repetitions": 5, "results": out}))
 }
 

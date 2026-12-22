@@ -1,15 +1,20 @@
-//! radeon-bench: local AI benchmark for AMD Radeon and Ryzen AI systems on Linux.
+//! amd-ai-bench: local AI benchmark for AMD Radeon and Ryzen AI systems on Linux.
 
 mod arena;
 mod client;
 mod conversation;
+mod custom;
+mod discover;
 mod embed;
 mod image;
 mod endpoint;
 mod engine;
+mod estimate;
+mod gguf;
 mod load;
 mod metrics;
 mod openloop;
+mod planner;
 mod plot;
 mod quant;
 mod quality;
@@ -17,8 +22,10 @@ mod registry;
 mod report;
 mod runtime;
 mod score;
+mod screens;
 mod sensors;
 mod sysinfo;
+mod ui;
 mod workloads;
 
 use anyhow::{bail, Context, Result};
@@ -31,7 +38,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const ARENA_REPO: &str = "https://github.com/Keith-CY/radeon-bench";
+const ARENA_REPO: &str = "https://github.com/Keith-CY/amd-ai-bench";
 
 #[derive(Parser)]
 #[command(version, about = "Local AI benchmark for AMD Radeon and Ryzen AI systems on Linux")]
@@ -46,8 +53,23 @@ enum Cmd {
     Probe,
     /// List the pinned models and whether each fits this GPU
     Models,
+    /// Look for inference servers already running on this machine, on the usual ports
+    Engines,
     /// Benchmark and write an HTML report
     Run(RunArgs),
+    /// Preview the live dashboard with made-up numbers; needs no GPU
+    Demo {
+        #[arg(long, default_value = "panel")]
+        theme: String,
+        #[arg(long, default_value_t = 20)]
+        seconds: u64,
+    },
+    /// One line about the run in progress on this machine
+    Status,
+    /// Follow the run in progress from another terminal, read-only
+    Watch,
+    /// Show only the GPU counters, with no benchmark
+    Top,
     /// Rebuild report.html from a finished run folder
     Report { folder: PathBuf },
     /// Check a finished run and write its submission file for the arena. Uploads nothing
@@ -74,12 +96,42 @@ enum Preset {
 struct RunArgs {
     #[arg(long, value_enum, default_value = "quick")]
     preset: Preset,
+    /// Live dashboard: auto shows it when this is a terminal of at least 80 by 22, on forces it, off prints lines
+    #[arg(long, default_value = "auto")]
+    ui: String,
+    /// Dashboard look: panel, quiet or score. Press t while running to switch
+    #[arg(long, default_value = "panel")]
+    theme: String,
+    /// Do not show the text the model is writing
+    #[arg(long)]
+    no_live_text: bool,
+    /// Start at once: skip the page that shows the plan and lets you change it
+    #[arg(long)]
+    yes: bool,
+    /// Also measure the model a local server is hosting, after the built-in engines; repeatable
+    #[arg(long)]
+    also_endpoint: Vec<String>,
+    #[arg(skip)]
+    chosen_on_page: bool,
     /// Model ids from `models`, comma separated. `quant` stands for the two precisions of the
     /// same model, compared side by side in the report. Default: chosen for this GPU
     #[arg(long, value_delimiter = ',')]
     models: Vec<String>,
+    /// Your own model for the built-in engine; repeatable. A .gguf file (the first part of a
+    /// split model), hf:<owner>/<repo>:<QUANT> or hf:<owner>/<repo>/<file.gguf>. The result
+    /// records its file name, size and SHA-256, never its folder
+    #[arg(long, value_name = "SPEC")]
+    model: Vec<String>,
     #[arg(long, value_delimiter = ',', default_value = "rocm,vulkan")]
     backends: Vec<String>,
+    /// Your own llama.cpp build instead of the pinned one: a folder that holds llama-server and,
+    /// for the engine's own benchmark, llama-bench. Needs --engine-backend
+    #[arg(long, value_name = "DIR")]
+    engine_dir: Option<PathBuf>,
+    /// With --engine-dir: how that build reaches the hardware. Its results are filed under
+    /// llamacpp-b<build>-<this>, apart from the pinned backends
+    #[arg(long, value_parser = ["vulkan", "rocm", "cpu"])]
+    engine_backend: Option<String>,
     /// Folder with already downloaded archives or weights; repeatable
     #[arg(long)]
     search: Vec<PathBuf>,
@@ -117,7 +169,7 @@ struct RunArgs {
     /// Largest input for the context test, in tokens
     #[arg(long, default_value_t = 32768)]
     max_context: u64,
-    /// Output folder. Default: a new folder under ~/radeon-bench/runs
+    /// Output folder. Default: a new folder under ~/amd-ai-bench/runs
     #[arg(long)]
     out: Option<PathBuf>,
     /// For `--tests openloop`: how requests are spaced. poisson (random gaps, the default),
@@ -227,7 +279,11 @@ fn start(ctx: &Ctx, tag: &str, params: &ServerParams) -> Result<(engine::Server,
     let port = engine::free_port()?;
     let args = registry::server_args(ctx.weights, ctx.device, port, params)?;
     let server = engine::launch(ctx.exe, &args, ctx.env, &ctx.logs.join(format!("{tag}.log")), port, Duration::from_secs(900))?;
-    let proof = engine::evidence(&server.log_text(), ctx.device);
+    let mut proof = engine::evidence(&server.log_text(), ctx.device);
+    // A build that runs on the CPU was asked to keep every layer there; that is no fallback.
+    if ctx.device == "none" && proof.verdict != "out_of_memory" {
+        proof.verdict = "cpu_only".into();
+    }
     match proof.verdict.as_str() {
         "unexpected_fallback" => engine::fail("unexpected_fallback", "the model is not fully on the GPU"),
         "out_of_memory" => engine::fail("out_of_memory", "the engine reported an allocation failure"),
@@ -245,7 +301,11 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
     let recording = Instant::now();
     let mut window: Option<(f64, f64, u64)> = None;
     let outcome = (|| -> Result<()> {
+        ui::step("load");
         let (server, proof) = start(ctx, &tag, &base)?;
+        ui::result(&format!("{:.0} s", server.startup_seconds), true);
+        ui::engine(engine_facts(&proof));
+        ui::step("speed");
         cell["startup_seconds"] = json!(server.startup_seconds);
         cell["evidence"] = serde_json::to_value(&proof)?;
         let port = server.port;
@@ -268,7 +328,7 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
                 let mut r = client::judge(ask(port, prompt, out, Some(0), origin), inp, out);
                 r.tier = Some(format!("{inp}/{out}"));
                 r.rep = Some(rep);
-                eprintln!("  {tag} round {rep} {inp}/{out}: {}", r.output_token_throughput_per_user.filter(|_| r.ok).map_or(r.failure.clone().unwrap_or_default(), |t| format!("{t:.1} tokens/s")));
+                say!("  {tag} round {rep} {inp}/{out}: {}", r.output_token_throughput_per_user.filter(|_| r.ok).map_or(r.failure.clone().unwrap_or_default(), |t| format!("{t:.1} tokens/s")));
                 mine.push(r);
             }
         }
@@ -279,6 +339,7 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
             single.insert(tier, serde_json::to_value(metrics::aggregate(&rows))?);
         }
         cell["single"] = Value::Object(single);
+        ui::result(&cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64().map_or(String::new(), |t| format!("{t:.1}")), true);
         window = Some((began, recording.elapsed().as_secs_f64(), mine.iter().filter(|r| r.ok).filter_map(|r| r.output_sequence_length).sum()));
         records.extend(mine);
         drop(server);
@@ -286,7 +347,12 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
         let mut levels = Map::new();
         if concurrency {
             let (inp, out) = CONCURRENCY_REQUEST;
+            ui::step("several users");
+            ui::parts(plan.levels.len());
+            let mut best = 0f64;
             for &level in &plan.levels {
+                let row = format!("{level} user{}", if level == 1 { "" } else { "s" });
+                ui::sub(&row, "");
                 let params = ServerParams { slots: level, slot_context: 4096, ..Default::default() };
                 let level_id = registry::identity(gpu, backend, model_id, &params)?;
                 let mut entry = json!({"digest": registry::digest(&level_id), "status": "complete"});
@@ -294,13 +360,17 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
                     let (server, _) = start(ctx, &format!("{tag}-c{level}"), &params)?;
                     let prompt = exact_prompt(server.port, inp, template_overhead(server.port)?, 0)?;
                     let port = server.port;
+                    ui::users(level as usize);
+                    ui::timed(plan.level_duration + plan.level_warmup);
                     Ok(load::closed_loop(|_, origin| client::judge(ask(port, &prompt, out, None, origin), inp, out), level, plan.level_duration, plan.level_warmup))
                 })();
                 match run {
                     Ok(rows) => {
                         let refs: Vec<&Record> = rows.iter().collect();
                         let agg = metrics::aggregate(&refs);
-                        eprintln!("  {tag} {level} client(s): {:.1} tokens/s in total", agg.output_token_throughput.unwrap_or(0.0));
+                        say!("  {tag} {level} client(s): {:.1} tokens/s in total", agg.output_token_throughput.unwrap_or(0.0));
+                        best = best.max(agg.output_token_throughput.unwrap_or(0.0));
+                        ui::sub(&row, &format!("{:.1}", agg.output_token_throughput.unwrap_or(0.0)));
                         entry["aggregate"] = serde_json::to_value(&agg)?;
                         entry["interactive_good_fraction"] = json!(metrics::good_fraction(&refs, &metrics::standard()));
                         records.extend(rows.into_iter().map(|mut r| {
@@ -316,10 +386,13 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
                         entry["failure"] = json!(kind);
                         entry["detail"] = json!(e.to_string());
                         levels.insert(level.to_string(), entry);
+                        ui::sub(&row, "failed");
                         break;
                     }
                 }
             }
+            ui::users(1);
+            ui::result(&format!("{best:.1}"), true);
         }
         cell["concurrency"] = Value::Object(levels);
         Ok(())
@@ -339,6 +412,25 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
         }
     }
     Ok(cell)
+}
+
+/// What the engine log proved, for the dashboard.
+fn engine_facts(p: &engine::Evidence) -> Vec<(u8, String)> {
+    let mut out = Vec::new();
+    if let (Some(on), Some(total)) = (p.layers_on_gpu, p.layers_total) {
+        out.push((if on == total { 0 } else { 2 }, format!("{on} of {total} layers on the GPU")));
+    }
+    if let (Some(slots), Some(ctx)) = (p.slots, p.slot_context) {
+        out.push((0, format!("{ctx}-token window, {slots} slot{}", if slots == 1 { "" } else { "s" })));
+    }
+    if p.feature_on_cpu {
+        out.push((1, "one feature ran on the CPU".into()));
+    }
+    if p.feature_disabled {
+        out.push((1, "one feature was turned off".into()));
+    }
+    out.push((if p.verdict.contains("caveat") { 1 } else { 0 }, p.verdict.replace('_', " ")));
+    out
 }
 
 fn tag_of(model: &str, backend: &str) -> String {
@@ -384,7 +476,12 @@ fn finish(out: &Path, doc: &Value, records: &[Record]) -> Result<()> {
     }
     fs::write(out.join("result.json"), serde_json::to_string_pretty(doc)?)?;
     fs::write(out.join("report.html"), report::render(doc))?;
-    eprintln!("\nReport: {}", out.join("report.html").display());
+    let with_site = std::env::var_os("AMD_AI_BENCH_CARD_NO_URL").is_none();
+    screens::write_files(doc, out, with_site)?;
+    say!("\nReport: {}", out.join("report.html").display());
+    say!("Card:   {}", out.join("card.svg").display());
+    screens::show_summary(doc, out, with_site);
+    ui::finish();
     Ok(())
 }
 
@@ -393,6 +490,9 @@ fn run_endpoint(a: &RunArgs, url: &str, probe: Value, gpu: String) -> Result<()>
     if !a.models.is_empty() || a.embed_only || a.image_only {
         bail!("--endpoint measures the model the server is hosting; pick it with --endpoint-model, not --models");
     }
+    if !a.model.is_empty() || a.engine_dir.is_some() || a.engine_backend.is_some() {
+        bail!("--model and --engine-dir are for the built-in runner; --endpoint measures a server that is already running");
+    }
     let mut target = endpoint::discover(url, a.endpoint_model.as_deref(), a.endpoint_name.as_deref())?;
     if let Some(c) = a.endpoint_channel.as_deref().filter(|c| !target.engine.ends_with(&format!("-{c}"))) {
         target.engine = format!("{}-{c}", target.engine);
@@ -400,13 +500,14 @@ fn run_endpoint(a: &RunArgs, url: &str, probe: Value, gpu: String) -> Result<()>
     client::set_profile(target.profile.clone());
     let unsupported: Vec<&String> = a.tests.iter().filter(|t| t.as_str() != "quality").collect();
     if !unsupported.is_empty() {
-        eprintln!("With --endpoint these tests are not run yet: {}", unsupported.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
+        say!("With --endpoint these tests are not run yet: {}", unsupported.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
     }
     let run_id = format!("{}-{:04x}", utc_now().replace([':', '-'], ""), std::process::id() & 0xffff);
     let out = a.out.clone().unwrap_or_else(|| engine::home().join("runs").join(&run_id));
     fs::create_dir_all(out.join("logs"))?;
-    eprintln!("{gpu}\nModel: {} on {}{}\nOutput: {}", target.model, target.engine, target.version.as_ref().map(|v| format!(" {v}")).unwrap_or_default(), out.display());
+    say!("{gpu}\nModel: {} on {}{}\nOutput: {}", target.model, target.engine, target.version.as_ref().map(|v| format!(" {v}")).unwrap_or_default(), out.display());
     let _locks = engine::exclusive(&a.lock)?;
+    ui::start(&a.ui, ui::Theme::parse(&a.theme).context("--theme is panel, quiet or score")?, !a.no_live_text);
     let mut records: Vec<Record> = Vec::new();
     let before = records.len();
     let mut cell = endpoint::measure(&target, &a.preset.plan(), &gpu, !a.no_concurrency, a.tests.iter().any(|t| t == "quality"), &out.join("logs"), &mut records);
@@ -426,7 +527,23 @@ fn run_endpoint(a: &RunArgs, url: &str, probe: Value, gpu: String) -> Result<()>
     finish(&out, &doc, &records)
 }
 
-fn run(a: RunArgs) -> Result<()> {
+/// Measure the model a running server hosts, as one more cell of this run.
+fn endpoint_cell(a: &RunArgs, url: &str, gpu: &str, out: &Path, index: usize, total: usize, records: &mut Vec<Record>) -> Result<Value> {
+    let target = endpoint::discover(url, None, None).or_else(|_| {
+        // Several models listed: take the one in memory.
+        let found = discover::describe_url(url)?;
+        endpoint::discover(url, found.loaded.as_deref(), None)
+    })?;
+    say!("\n{} on {}", target.model, target.engine);
+    client::set_profile(target.profile.clone());
+    let before = records.len();
+    let mut cell = endpoint::measure_as(&target, &a.preset.plan(), gpu, !a.no_concurrency, a.tests.iter().any(|t| t == "quality"), &out.join("logs"), records, (index, total));
+    client::set_profile(client::Profile::default());
+    cell["request_records"] = json!([before, records.len()]);
+    Ok(cell)
+}
+
+fn run(mut a: RunArgs) -> Result<()> {
     let probe = sysinfo::probe();
     if probe["gpus"].as_array().map_or(true, |g| g.is_empty()) {
         bail!("no AMD GPU found under /sys/class/drm; this tool runs on Linux with the amdgpu driver");
@@ -443,6 +560,14 @@ fn run(a: RunArgs) -> Result<()> {
     if let Some(url) = a.endpoint.clone() {
         return run_endpoint(&a, &url, probe, gpu);
     }
+    // The plan page, when there is a terminal to show it on and nothing asked to skip it.
+    let theme = ui::Theme::parse(&a.theme).context("--theme is panel, quiet or score")?;
+    if !a.yes && !a.embed_only && !a.image_only && a.ui != "off" && ui::start(&a.ui, theme, !a.no_live_text) && ui::interactive() {
+        let defaults = default_models(&probe, &a.search);
+        if !planner::choose(&mut a, &probe, &gpu, &defaults)? {
+            return Ok(());
+        }
+    }
     let plan = a.preset.plan();
     let embed_wanted = a.tests.iter().any(|t| t == "embed");
     if a.embed_only && !embed_wanted {
@@ -453,12 +578,43 @@ fn run(a: RunArgs) -> Result<()> {
     if a.image_only && !image_wanted {
         bail!("--image-only needs --tests image");
     }
+    // A build the user brought takes the place of the pinned backends for this run.
+    let own_engine = match (&a.engine_dir, &a.engine_backend) {
+        (Some(dir), Some(channel)) => Some(engine::describe_dir(dir, channel)?),
+        (Some(_), None) => bail!("--engine-dir needs --engine-backend vulkan, rocm or cpu: the tool cannot tell how your build reaches the hardware"),
+        (None, Some(_)) => bail!("--engine-backend goes with --engine-dir"),
+        (None, None) => None,
+    };
+    if own_engine.is_some() && (embed_wanted || image_wanted) {
+        bail!("--engine-dir runs the chat tests only; embed and image use the pinned builds");
+    }
+    let backends: Vec<String> = match &own_engine {
+        Some(e) => {
+            say!("Engine: your llama.cpp {}, filed under {}{}", e.version, e.backend, if e.has_bench { "" } else { " (no llama-bench beside it)" });
+            registry::set_user_engine(e.clone());
+            vec![e.backend.clone()]
+        }
+        None => a.backends.clone(),
+    };
+    let mut own_models: Vec<String> = Vec::new();
+    for spec in &a.model {
+        let m = custom::register(spec, a.offline, vram_gib(&probe))?;
+        say!("Model: {} ({:.1} GiB, {}{})", m.id, m.weights_gib, m.quantization.as_deref().unwrap_or("precision unknown"), m.context_length.map(|c| format!(", trained for {c} tokens")).unwrap_or_default());
+        if !own_models.contains(&m.id) {
+            own_models.push(m.id);
+        }
+    }
     let models = if a.embed_only || a.image_only {
+        if !own_models.is_empty() {
+            bail!("--model is a chat model; it does not go with --embed-only or --image-only");
+        }
         Vec::new()
-    } else if a.models.is_empty() {
+    } else if a.models.is_empty() && own_models.is_empty() && !a.chosen_on_page {
         default_models(&probe, &a.search)
     } else {
-        registry::expand_models(&a.models)
+        let mut all = registry::expand_models(&a.models);
+        all.extend(own_models.into_iter().filter(|m| !a.models.contains(m)));
+        all
     };
     for m in &models {
         if registry::model(m)?.is_embedding() {
@@ -468,25 +624,67 @@ fn run(a: RunArgs) -> Result<()> {
     let run_id = format!("{}-{:04x}", utc_now().replace([':', '-'], ""), std::process::id() & 0xffff);
     let out = a.out.clone().unwrap_or_else(|| engine::home().join("runs").join(&run_id));
     fs::create_dir_all(out.join("logs"))?;
-    eprintln!("{gpu}\nModels: {}\nBackends: {}\nOutput: {}", models.join(", "), a.backends.join(", "), out.display());
+    say!("{gpu}\nModels: {}\nBackends: {}\nOutput: {}", models.join(", "), backends.join(", "), out.display());
+    // How long the chat cells will take, from the plan and from earlier runs where there are any.
+    let (mut seconds, mut download) = (0.0, 0.0);
+    for m in &models {
+        let missing: u64 = registry::model(m).ok().filter(|x| x.user.is_none() && !staged(m, x, &a.search)).map_or(0, |x| x.files.iter().map(|f| f.size).sum());
+        for b in &backends {
+            let e = estimate::for_cell(a.preset, &a.tests, !a.no_concurrency, a.max_context, m, b, missing)?;
+            seconds += e.cell_seconds;
+            download = e.download_seconds.max(download);
+        }
+    }
+    if seconds > 0.0 {
+        say!("Estimated time: about {:.0} min{}", (seconds / 60.0).ceil(), if download > 0.0 { format!(", after about {:.0} min of downloads", (download / 60.0).ceil()) } else { String::new() });
+    }
 
     let _locks = engine::exclusive(&a.lock)?;
+    ui::start(&a.ui, ui::Theme::parse(&a.theme).context("--theme is panel, quiet or score")?, !a.no_live_text);
     let eng = registry::engine();
     let mut cells: Vec<Value> = Vec::new();
     let mut records: Vec<Record> = Vec::new();
-    for model_id in &models {
-        for backend in &a.backends {
-            eprintln!("\n{model_id} on {backend}");
+    let wanted_std = |t: &str| a.tests.iter().any(|x| x == t) || a.preset == Preset::Standard;
+    let has = |t: &str| a.tests.iter().any(|x| x == t);
+    // The engine's own benchmark is a second program; a folder the user gave may not hold it.
+    let bench = own_engine.as_ref().map_or(true, |e| e.has_bench);
+    let mut step_names = vec!["load", "speed"];
+    for (on, name) in [(!a.no_concurrency, "several users"), (wanted_std("llamabench") && bench, "engine bench"), (has("sweep") && bench, "settings scan"), (wanted_std("context"), "long input"), (has("quality"), "quality"), (wanted_std("sustained"), "soak"), (has("conversation"), "chat"), (has("openloop"), "open loop")] {
+        if on {
+            step_names.push(name);
+        }
+    }
+    let total_cells = models.len() * backends.len() + a.also_endpoint.len();
+    let mut cell_index = 0;
+    'cells: for model_id in &models {
+        for backend in &backends {
+            if ui::stop_requested() {
+                say!("Stopped before {model_id} on {backend}: q was pressed");
+                break 'cells;
+            }
+            cell_index += 1;
+            ui::cell(cell_index, total_cells, model_id, &report::backend_label(backend), &step_names);
+            if let Ok(e) = estimate::for_cell(a.preset, &a.tests, !a.no_concurrency, a.max_context, model_id, backend, 0) {
+                ui::weights(&e.steps.iter().map(|s| (s.name.clone(), s.seconds)).collect::<Vec<_>>());
+            }
+            say!("\n{model_id} on {backend}");
             let before = records.len();
             let prepared = (|| -> Result<Value> {
-                let build = eng.builds.get(backend).with_context(|| format!("unknown backend {backend}"))?;
-                let exe = engine::engine_binary(&eng, build, &a.search, a.offline)?;
+                // `channel` is how the build reaches the hardware; for a pinned build it is the backend.
+                let (exe, channel, prefix) = match registry::user_engine(backend) {
+                    Some(e) => (e.exe.clone(), e.channel.clone(), engine::device_prefix(&e.channel).to_string()),
+                    None => {
+                        let build = eng.builds.get(backend).with_context(|| format!("unknown backend {backend}"))?;
+                        (engine::engine_binary(&eng, build, &a.search, a.offline)?, backend.clone(), build.device_prefix.clone())
+                    }
+                };
                 let mut rocm = engine::rocm_runtime(a.rocm_runtime.as_deref(), &a.search);
-                if rocm.is_none() && backend == "rocm" && a.rocm_runtime.is_none() {
+                if rocm.is_none() && channel == "rocm" && a.rocm_runtime.is_none() {
                     rocm = Some(runtime::fetch_rocm(&probe, &a.search, a.offline)?);
                 }
-                let env = engine::runtime_env(&exe, backend, rocm.as_deref())?;
-                let device = engine::choose_device(&engine::list_devices(&exe, &env)?, &build.device_prefix)?;
+                let env = engine::runtime_env(&exe, &channel, rocm.as_deref())?;
+                // On the CPU there is no device to pick: the engine is told to use none.
+                let device = if channel == "cpu" { "none".to_string() } else { engine::choose_device(&engine::list_devices(&exe, &env)?, &prefix)? };
                 let weights = engine::model_files(model_id, &registry::model(model_id)?, &a.search, a.offline)?;
                 let ctx = Ctx { exe: &exe, env: &env, device: &device, weights: &weights, logs: &out.join("logs") };
                 let first = records.len();
@@ -499,31 +697,45 @@ fn run(a: RunArgs) -> Result<()> {
                     let wanted = |t: &str| a.tests.iter().any(|x| x == t) || a.preset == Preset::Standard;
                     // Each extra test reports its own failure and never invalidates the cell.
                     let mut extra = |name: &str, result: Result<Value>| {
+                        ui::result(if result.is_ok() { "done" } else { "failed" }, result.is_ok());
                         cell[name] = result.unwrap_or_else(|e| json!({"status": "failed", "failure": e.downcast_ref::<engine::Fail>().map_or("untested", |f| f.kind), "detail": e.to_string()}));
                     };
-                    if wanted("llamabench") {
+                    if wanted("llamabench") && bench {
+                        ui::step("engine bench");
                         extra("llamabench", workloads::llamabench(&ctx, &tag_of(model_id, backend)));
                     }
-                    if a.tests.iter().any(|t| t == "sweep") {
+                    if a.tests.iter().any(|t| t == "sweep") && bench {
+                        ui::step("settings scan");
                         extra("sweep", workloads::sweep(&ctx, &tag_of(model_id, backend)));
                     }
                     if wanted("context") {
+                        ui::step("long input");
                         extra("context", workloads::context(&ctx, &tag_of(model_id, backend), a.max_context, &mut records));
                     }
                     if a.tests.iter().any(|t| t == "quality") {
+                        ui::step("quality");
                         extra("quality", quality::run(&ctx, &tag_of(model_id, backend)));
                     }
                     if wanted("sustained") {
                         let secs = if a.preset == Preset::Quick { 180 } else { 600 };
+                        ui::step("soak");
                         extra("sustained", workloads::sustained(&ctx, &tag_of(model_id, backend), Duration::from_secs(secs)));
                     }
                     // Opt-in only: neither joins the standard preset until checked on hardware.
                     if a.tests.iter().any(|t| t == "conversation") {
+                        ui::step("chat");
                         extra("conversation", conversation::conversation(&ctx, &tag_of(model_id, backend), &mut records));
+                    }
+                    if !bench {
+                        for name in ["llamabench", "sweep"].into_iter().filter(|n| if *n == "sweep" { a.tests.iter().any(|t| t == "sweep") } else { wanted("llamabench") }) {
+                            say!("  {name} skipped: the engine folder has no llama-bench");
+                            cell[name] = json!({"status": "skipped", "reason": "the engine folder has no llama-bench"});
+                        }
                     }
                 }
                 if a.tests.iter().any(|t| t == "openloop") && cell["status"] == "complete" {
                     let lengths = if a.preset == Preset::Quick { 24.0 } else { 60.0 };
+                    ui::step("open loop");
                     cell["openloop"] = openloop::openloop(&ctx, &tag_of(model_id, backend), &cell, lengths, &mut records)
                         .unwrap_or_else(|e| json!({"status": "failed", "failure": e.downcast_ref::<engine::Fail>().map_or("untested", |f| f.kind), "detail": e.to_string()}));
                 }
@@ -531,12 +743,17 @@ fn run(a: RunArgs) -> Result<()> {
             })();
             let mut cell = prepared.unwrap_or_else(|e| {
                 // A cell that cannot run is a result. It is never replaced by another backend.
-                eprintln!("  not measured: {e}");
+                say!("  not measured: {e}");
                 json!({"status": "failed", "failure": e.downcast_ref::<engine::Fail>().map_or("untested", |f| f.kind), "detail": e.to_string(), "single": {}, "concurrency": {}, "evidence": {}})
             });
             cell["model"] = json!(model_id);
             cell["model_info"] = quant::describe(model_id);
             cell["backend"] = json!(backend);
+            if let Some(e) = registry::user_engine(backend) {
+                // Version and checksum of the user's build. Its folder is not recorded.
+                cell["engine_source"] = json!("user");
+                cell["engine"] = serde_json::to_value(&e)?;
+            }
             // Every request of this cell carries its label, the later tests included.
             for r in &mut records[before..] {
                 r.cell.get_or_insert_with(|| format!("{model_id}/{backend}"));
@@ -545,15 +762,27 @@ fn run(a: RunArgs) -> Result<()> {
             cells.push(cell);
         }
     }
+    // Servers the user started are measured last. Their model stays in memory during the earlier
+    // cells, so it takes graphics memory from them, though no compute while it is idle.
+    for url in &a.also_endpoint {
+        if ui::stop_requested() {
+            break;
+        }
+        cell_index += 1;
+        match endpoint_cell(&a, url, &gpu, &out, cell_index, total_cells, &mut records) {
+            Ok(cell) => cells.push(cell),
+            Err(e) => say!("  {url} not measured: {e}"),
+        }
+    }
     let embeddings = if embed_wanted {
         let plan = if a.preset == Preset::Quick { embed::Plan::quick() } else { embed::Plan::standard() };
-        embed::run(&embed::Block { models: &embed_models, backends: &a.backends, search: &a.search, rocm_runtime: a.rocm_runtime.as_deref(), offline: a.offline, gpu: &gpu, logs: &out.join("logs"), plan })
+        embed::run(&embed::Block { models: &embed_models, backends: &backends, search: &a.search, rocm_runtime: a.rocm_runtime.as_deref(), offline: a.offline, gpu: &gpu, logs: &out.join("logs"), plan })
     } else {
         Vec::new()
     };
     let images = if image_wanted {
         let plan = if a.preset == Preset::Quick { image::Plan::quick() } else { image::Plan::standard() };
-        image::run(&image::Block { backends: &a.backends, search: &a.search, rocm_runtime: a.rocm_runtime.as_deref(), offline: a.offline, gpu: &gpu, out: &out, plan })
+        image::run(&image::Block { backends: &backends, search: &a.search, rocm_runtime: a.rocm_runtime.as_deref(), offline: a.offline, gpu: &gpu, out: &out, plan })
     } else {
         Vec::new()
     };
@@ -563,7 +792,7 @@ fn run(a: RunArgs) -> Result<()> {
         "tool_version": env!("CARGO_PKG_VERSION"),
         "preset": a.preset.name(),
         "started_utc": utc_now(),
-        "engine_tag": eng.source_tag,
+        "engine_tag": own_engine.as_ref().map_or(eng.source_tag.clone(), |e| format!("llama.cpp {}", e.version)),
         "gpu_label": gpu,
         "cells": cells,
         "energy": {"status": "untested", "reason": "no outlet power meter"},
@@ -581,21 +810,35 @@ fn run(a: RunArgs) -> Result<()> {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Cmd::Demo { theme, seconds } => {
+            ui::start("on", ui::Theme::parse(&theme).context("--theme is panel, quiet or score")?, true);
+            ui::demo(seconds);
+            ui::finish();
+        }
+        Cmd::Status => println!("{}", ui::status_line()),
+        Cmd::Watch => ui::watch(),
+        Cmd::Top => ui::top(),
         Cmd::Probe => println!("{}", serde_json::to_string_pretty(&sysinfo::probe())?),
         Cmd::Models => {
             let probe = sysinfo::probe();
             let vram = vram_gib(&probe);
-            for (id, m) in registry::models() {
-                let fit = match vram {
-                    Some(v) if m.weights_gib() > v => "too large",
-                    Some(v) if m.weights_gib() > 0.8 * v => "tight",
-                    Some(_) => "fits",
-                    None => "unknown",
-                };
-                println!("{id:28} {:6.1} GiB  {:10}  {fit:9}  {}", m.weights_gib(), m.quantization, m.role);
+            for m in registry::listing(vram) {
+                println!("{:28} {:6.1} GiB  {:10}  {:9}  {}", m.id, m.weights_gib, m.quantization, m.fit, m.role);
             }
         }
-        Cmd::Run(a) => run(a)?,
+        Cmd::Engines => {
+            // SAFETY: isatty only inspects the file descriptor.
+            let dim = unsafe { libc::isatty(1) } == 1;
+            for line in discover::lines(&discover::scan(&discover::PORTS), dim) {
+                println!("{line}");
+            }
+        }
+        Cmd::Run(a) => {
+            let outcome = run(a);
+            // Always hand the terminal back, also when the run failed half way.
+            ui::finish();
+            outcome?
+        }
         Cmd::Report { folder } => {
             let doc: Value = serde_json::from_str(&fs::read_to_string(folder.join("result.json"))?)?;
             fs::write(folder.join("report.html"), report::render(&doc))?;

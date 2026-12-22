@@ -96,11 +96,39 @@ fn identify(port: u16, prefix: &str) -> (String, Option<String>) {
     ("openai-compatible".into(), None)
 }
 
+/// The entries of the server's model list. Some servers list their whole catalogue; only what
+/// is installed can be asked for.
+fn entries(port: u16, prefix: &str) -> Vec<Value> {
+    get(port, &format!("{prefix}/models")).and_then(|v| v["data"].as_array().cloned()).unwrap_or_default().into_iter().filter(|m| m["installed"] != false).collect()
+}
+
+/// The models a server offers, by the name to ask for.
+pub fn listed(url: &str) -> Result<Vec<String>> {
+    let (port, prefix) = parse(url)?;
+    Ok(entries(port, &prefix).iter().filter_map(|m| m["id"].as_str().map(str::to_string)).collect())
+}
+
+/// The model a server has in memory right now, where the engine says so: Ollama and LM Studio
+/// list what is loaded, and a llama.cpp server hosts exactly one.
+pub fn loaded(url: &str, engine: &str, models: &[String]) -> Option<String> {
+    let (port, _) = parse(url).ok()?;
+    let text = |v: &Value| v.as_str().map(str::to_string);
+    if engine.starts_with("ollama") || engine.starts_with("fastflowlm") {
+        return get(port, "/api/ps").and_then(|v| text(&v["models"][0]["name"]));
+    }
+    if engine.starts_with("lmstudio") {
+        return get(port, "/api/v0/models").and_then(|v| v["data"].as_array()?.iter().find(|m| m["state"] == "loaded").and_then(|m| text(&m["id"])));
+    }
+    match models {
+        [only] if engine.starts_with("llama.cpp") => Some(only.clone()),
+        _ => None,
+    }
+}
+
 /// Find out what is listening: which model to ask for and which engine it is.
 pub fn discover(url: &str, model: Option<&str>, name: Option<&str>) -> Result<Target> {
     let (port, prefix) = parse(url)?;
-    // Some servers list their whole catalogue; only what is installed can be asked for.
-    let entries: Vec<Value> = get(port, &format!("{prefix}/models")).and_then(|v| v["data"].as_array().cloned()).unwrap_or_default().into_iter().filter(|m| m["installed"] != false).collect();
+    let entries = entries(port, &prefix);
     let listed: Vec<String> = entries.iter().filter_map(|m| m["id"].as_str().map(str::to_string)).collect();
     let model = match (model, listed.as_slice()) {
         (Some(m), _) => m.to_string(),
@@ -218,6 +246,12 @@ pub fn digest(id: &Value) -> String {
 
 /// Measure the model the server is hosting. Returns the cell; request records go to `records`.
 pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quality: bool, logs: &Path, records: &mut Vec<Record>) -> Value {
+    measure_as(t, plan, gpu, concurrency, with_quality, logs, records, (1, 1))
+}
+
+/// `measure`, as cell `place.0` of `place.1` in a run that has other cells too.
+#[allow(clippy::too_many_arguments)]
+pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quality: bool, logs: &Path, records: &mut Vec<Record>, place: (usize, usize)) -> Value {
     let tag = format!("{}-{}", t.model, t.engine);
     let id = identity(t, gpu);
     // Ollama adds `:latest` when no tag is given; the same model is listed under one name.
@@ -227,14 +261,33 @@ pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quali
     let recorder = sensors::record(Duration::from_secs(1));
     let recording = Instant::now();
     let mut window: Option<(f64, f64, u64)> = None;
+    let mut steps = vec!["size prompts", "speed"];
+    if concurrency {
+        steps.push("several users");
+    }
+    if with_quality {
+        steps.push("quality");
+    }
+    crate::ui::cell(place.0, place.1, shown, &crate::report::backend_label(&t.engine), &steps);
     let outcome = (|| -> Result<()> {
+        crate::ui::step("size prompts");
         let sizing = calibrate(t)?;
+        crate::ui::result("done", true);
+        crate::ui::step("speed");
         // Engine-specific facts, read once the model is loaded.
         let facts = t.engine.starts_with("ollama").then(|| get(t.port, "/api/ps").and_then(|ps| ollama_facts(&ps, &t.model))).flatten();
         let context = facts.as_ref().and_then(|f| f["context_tokens"].as_u64());
+        let mut shown_facts = vec![(1u8, "your server, its own word".to_string())];
         if let Some(f) = facts {
+            if let Some(share) = f["gpu_share"].as_f64() {
+                shown_facts.push((if share >= 0.999 { 0 } else { 1 }, format!("engine says {:.0}% on GPU", share * 100.0)));
+            }
+            if let Some(c) = context {
+                shown_facts.push((0, format!("{c}-token window loaded")));
+            }
             cell["evidence"]["placement"] = f;
         }
+        crate::ui::engine(shown_facts);
         for i in 0..2 {
             ask(t, &text(sizing.pairs_for(512), 90 + i), 32, Instant::now()); // warm-up, never recorded
         }
@@ -249,7 +302,7 @@ pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quali
                 // A size that does not fit the context the server loaded is left out, not failed.
                 if context.is_some_and(|c| inp + out + 64 > c) {
                     if rep == 1 {
-                        eprintln!("  {tag} {inp}/{out}: skipped, the server loaded the model with a context of {} tokens", context.unwrap_or(0));
+                        crate::say!("  {tag} {inp}/{out}: skipped, the server loaded the model with a context of {} tokens", context.unwrap_or(0));
                         skipped.push(json!({"tier": format!("{inp}/{out}"), "reason": format!("the server loaded the model with a context of {} tokens", context.unwrap_or(0))}));
                     }
                     continue;
@@ -259,7 +312,7 @@ pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quali
                 r.tier = Some(format!("{inp}/{out}"));
                 r.rep = Some(rep);
                 r.cell = Some(label.clone());
-                eprintln!("  {tag} round {rep} {inp}/{out}: {}", r.output_token_throughput_per_user.filter(|_| r.ok).map_or(r.failure.clone().unwrap_or_default(), |v| format!("{v:.1} tokens/s")));
+                crate::say!("  {tag} round {rep} {inp}/{out}: {}", r.output_token_throughput_per_user.filter(|_| r.ok).map_or(r.failure.clone().unwrap_or_default(), |v| format!("{v:.1} tokens/s")));
                 mine.push(r);
             }
         }
@@ -271,6 +324,7 @@ pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quali
         }
         single.retain(|_, v| v["request_count"].as_u64().unwrap_or(0) + v["error_request_count"].as_u64().unwrap_or(0) > 0);
         cell["single"] = Value::Object(single);
+        crate::ui::result(&cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64().map_or(String::new(), |v| format!("{v:.1}")), true);
         if !skipped.is_empty() {
             cell["skipped_tiers"] = json!(skipped);
         }
@@ -285,14 +339,23 @@ pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quali
         records.extend(mine);
 
         let mut levels = Map::new();
+        let mut best = 0f64;
         if concurrency {
             let (inp, out) = CONCURRENCY_REQUEST;
             let pairs = sizing.pairs_for(inp);
+            crate::ui::step("several users");
+            crate::ui::parts(plan.levels.len());
             for &level in &plan.levels {
+                let row = format!("{level} user{}", if level == 1 { "" } else { "s" });
+                crate::ui::sub(&row, "");
+                crate::ui::users(level as usize);
+                crate::ui::timed(plan.level_duration + plan.level_warmup);
                 let rows = load::closed_loop(|i, origin| judge(ask(t, &text(pairs, 1000 + level as u64 * 100_000 + i as u64), out, origin), inp, out), level, plan.level_duration, plan.level_warmup);
                 let refs: Vec<&Record> = rows.iter().collect();
                 let agg = metrics::aggregate(&refs);
-                eprintln!("  {tag} {level} client(s): {:.1} tokens/s in total", agg.output_token_throughput.unwrap_or(0.0));
+                crate::say!("  {tag} {level} client(s): {:.1} tokens/s in total", agg.output_token_throughput.unwrap_or(0.0));
+                best = best.max(agg.output_token_throughput.unwrap_or(0.0));
+                crate::ui::sub(&row, &format!("{:.1}", agg.output_token_throughput.unwrap_or(0.0)));
                 levels.insert(level.to_string(), json!({"status": "complete", "aggregate": agg, "interactive_good_fraction": metrics::good_fraction(&refs, &metrics::standard())}));
                 records.extend(rows.into_iter().map(|mut r| {
                     r.tier = Some(format!("{inp}/{out}"));
@@ -302,11 +365,17 @@ pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quali
             }
         }
         cell["concurrency"] = Value::Object(levels);
+        if concurrency {
+            crate::ui::users(1);
+            crate::ui::result(&format!("{best:.1}"), true);
+        }
         if with_quality {
+            crate::ui::step("quality");
             let safe: String = tag.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).take(60).collect();
             let q = quality::run_on(t.port, &quality::bank(), Some(&logs.join(format!("{safe}-quality-replies.jsonl"))), Duration::from_secs(300));
             let o = &q["overall"];
-            eprintln!("  {tag} quality: {}/{} correct, {} wrong, {} unparseable, {} failed requests", o["correct"], o["items"], o["wrong"], o["unparseable"], o["request_failed"]);
+            crate::say!("  {tag} quality: {}/{} correct, {} wrong, {} unparseable, {} failed requests", o["correct"], o["items"], o["wrong"], o["unparseable"], o["request_failed"]);
+            crate::ui::result(&format!("{}/{}", o["correct"], o["items"]), true);
             cell["quality"] = q;
         }
         Ok(())
@@ -320,7 +389,7 @@ pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quali
     match outcome {
         Ok(()) => cell["status"] = json!("complete"),
         Err(e) => {
-            eprintln!("  not measured: {e}");
+            crate::say!("  not measured: {e}");
             cell["status"] = json!("failed");
             cell["failure"] = json!(e.downcast_ref::<engine::Fail>().map_or("untested", |f| f.kind));
             cell["detail"] = json!(e.to_string());

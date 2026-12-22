@@ -95,7 +95,7 @@ pub fn install(rt: &Runtime, home: &Path, search: &[PathBuf], offline: bool) -> 
             return fail("untested", format!("not enough free space under {} for ROCm {} ({:.0} GB needed)", home.display(), rt.version, wanted as f64 / 1e9));
         }
         if !staged {
-            eprintln!("No ROCm runtime found. Fetching AMD ROCm {} for {} into {}", rt.version, rt.gpu_family, target.display());
+            crate::say!("No ROCm runtime found. Fetching AMD ROCm {} for {} into {}", rt.version, rt.gpu_family, target.display());
         }
     }
     let archive = engine::obtain(&entry, &rt.url, &home.join("downloads").join(&rt.name), search, offline)?;
@@ -139,10 +139,10 @@ mod tests {
     fn scratch(name: &str) -> PathBuf {
         static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
         let home = HOME.get_or_init(|| {
-            let dir = std::env::temp_dir().join(format!("radeon-bench-test-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("amd-ai-bench-test-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
-            std::env::set_var("RADEON_BENCH_HOME", &dir);
+            std::env::set_var("AMD_AI_BENCH_HOME", &dir);
             dir
         });
         let dir = home.join(name);

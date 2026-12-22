@@ -23,7 +23,7 @@ With UD-IQ4_XS on Vulkan and MTP off, decode fell from **29.28 tokens/s at 512 i
 
 ## Windows
 
-For the Qwen4 suite, download the [source ZIP](https://github.com/Keith-CY/radeon-bench/archive/refs/heads/main.zip), extract the entire folder to a writable location and double-click a numbered launcher. The original file names, cache locations and v3.1 protocol are preserved. Run one test at a time on AC power.
+For the Qwen4 suite, download the [source ZIP](https://github.com/Keith-CY/amd-ai-bench/archive/refs/heads/main.zip), extract the entire folder to a writable location and double-click a numbered launcher. The original file names, cache locations and v3.1 protocol are preserved. Run one test at a time on AC power.
 
 | Launcher | Scope |
 | --- | --- |
@@ -58,28 +58,39 @@ bash GEEKOM-Workloads.command user@host
 
 The launcher retrieves the local HTML report and CSV files, verifies the ZIP checksum and stores everything under `~/Downloads/GEEKOM-8050S/`. Running the same command again reconnects or fetches the last result.
 
-## radeon-bench (Rust, in development)
+## amd-ai-bench (Rust, in development)
 
 A single binary for AMD Radeon and Ryzen AI systems on Linux. It detects the GPU, fetches and verifies a pinned llama.cpp and model weights, measures ROCm and Vulkan side by side and writes a self-contained HTML report. It has been built and unit-tested on the reference host. Treat its numbers as unreviewed until a release is tagged.
 
 ~~~sh
 cargo build --release
-radeon-bench probe                 # firmware, kernel, memory split, GPU, sensors
-radeon-bench models                # pinned models and whether each fits
-radeon-bench run                   # quick preset: about ten minutes per model
-radeon-bench run --preset standard # longer rounds, concurrency to 32, long inputs, soak, llama-bench
-radeon-bench run --tests openloop,conversation   # opt-in: fixed arrival rates, one growing chat
-radeon-bench run --models quant    # both precisions of the same model, compared in the report
-radeon-bench run --tests image --image-only      # image generation with stable-diffusion.cpp, ROCm and Vulkan
-radeon-bench run --tests sweep                   # thread counts and batch sizes, and a CPU-only baseline
-radeon-bench run --endpoint http://localhost:11434/v1   # measure a server you started: Ollama, FastFlowLM, vLLM, ...
-radeon-bench submit <run folder>   # check a run and write its arena submission file; uploads nothing
-radeon-bench arena <submissions> <site>   # build the static leaderboard
+amd-ai-bench probe                 # firmware, kernel, memory split, GPU, sensors
+amd-ai-bench models                # pinned models and whether each fits
+amd-ai-bench run                   # quick preset: about ten minutes per model
+amd-ai-bench run --preset standard # longer rounds, concurrency to 32, long inputs, soak, llama-bench
+amd-ai-bench run --tests openloop,conversation   # opt-in: fixed arrival rates, one growing chat
+amd-ai-bench run --models quant    # both precisions of the same model, compared in the report
+amd-ai-bench run --tests image --image-only      # image generation with stable-diffusion.cpp, ROCm and Vulkan
+amd-ai-bench run --tests sweep                   # thread counts and batch sizes, and a CPU-only baseline
+amd-ai-bench run --endpoint http://localhost:11434/v1   # measure a server you started: Ollama, FastFlowLM, vLLM, ...
+amd-ai-bench run --model ~/models/my-model-Q4_K_M.gguf   # your own GGUF file (first part of a split model); repeatable
+amd-ai-bench run --model hf:<owner>/<repo>:Q4_K_M        # or one from Hugging Face; also hf:<owner>/<repo>/<file.gguf>
+amd-ai-bench run --engine-dir ~/llama.cpp/build/bin --engine-backend vulkan   # your own llama.cpp build: vulkan, rocm or cpu
+amd-ai-bench engines               # servers already running on this machine: Ollama, LM Studio, vLLM, llama.cpp, ...
+amd-ai-bench run --theme quiet                   # dashboard look: panel (default), quiet or score; --ui off prints plain lines
+amd-ai-bench demo                                # preview the dashboard with made-up numbers, no GPU needed
+amd-ai-bench run --yes                           # skip the page that shows the plan (models, engines, time) before a run
+amd-ai-bench run --also-endpoint http://localhost:11434/v1   # after the built-in engines, also measure a server you started
+amd-ai-bench status                              # one line about the run in progress; `watch` follows it read-only, `top` shows only the GPU counters
+amd-ai-bench submit <run folder>   # check a run and write its arena submission file; uploads nothing
+amd-ai-bench arena <submissions> <site>   # build the static leaderboard
 ~~~
 
 With `--endpoint` the tool measures the model a local server is hosting, so any engine and any model can be compared on the same machine. The server must be on this machine and report token counts. The engine is recognised where it can be (llama.cpp, Ollama, FastFlowLM, LM Studio, vLLM); `--endpoint-name` names it otherwise, and `--endpoint-channel rocm|vulkan|cpu|npu` says how it reaches the hardware. A result is listed as engine and channel, for example `ollama · ROCm` or `fastflowlm · NPU`. What the tool cannot read from another engine's log is shown as that engine's own claim, not as a verified fact.
 
-All dependencies are pure Rust, so a C compiler is needed only as the linker for build scripts. Downloads use the system `curl`. The ROCm backend needs an extracted ROCm distribution, passed with `--rocm-runtime` or found as a `runtime-*` folder next to a `--search` path. When there is none, the distribution pinned for the GPU family in [`localbench/runtimes.json`](localbench/runtimes.json) is downloaded, checked against its SHA-256 and unpacked under `~/radeon-bench`; `--offline` forbids the download. The two opt-in tests, the precision comparison and the runtime download are unit-tested against a scripted server and have not yet run on the reference host. Timing follows the metric definitions of NVIDIA AIPerf 0.15. Each cell records what the engine actually placed on the GPU, and a cell that fails is reported as failed, never rerun on another backend.
+In a terminal of at least 80 by 22 characters a run shows a live dashboard: the steps of the current model with their results, a live tokens-per-second chart, one row per simulated user, the GPU counters, what the engine did and the text being written. `q` stops after the current model, `t` switches the look, `o` hides the text. When output goes to a file or a pipe the tool prints one plain line per result, as before. The dashboard redraws four times a second on its own thread and the request path only updates a few counters; its live figure is an on-screen estimate, and every reported number still comes from the request records.
+
+All dependencies are pure Rust, so a C compiler is needed only as the linker for build scripts. Downloads use the system `curl`. The ROCm backend needs an extracted ROCm distribution, passed with `--rocm-runtime` or found as a `runtime-*` folder next to a `--search` path. When there is none, the distribution pinned for the GPU family in [`localbench/runtimes.json`](localbench/runtimes.json) is downloaded, checked against its SHA-256 and unpacked under `~/amd-ai-bench`; `--offline` forbids the download. The two opt-in tests, the precision comparison and the runtime download are unit-tested against a scripted server and have not yet run on the reference host. Timing follows the metric definitions of NVIDIA AIPerf 0.15. Each cell records what the engine actually placed on the GPU, and a cell that fails is reported as failed, never rerun on another backend.
 
 [`localbench/`](localbench/README.md) is the earlier Python prototype of the same core. The Rust tool reads its two registry files.
 

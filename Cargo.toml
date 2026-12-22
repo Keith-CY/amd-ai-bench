@@ -1,13 +1,13 @@
 [package]
-name = "radeon-bench"
-version = "0.2.0"
+name = "amd-ai-bench"
+version = "0.3.0"
 edition = "2021"
 description = "Local AI benchmark for AMD Radeon and Ryzen AI systems on Linux"
 license = "MIT"
 publish = false
 
 [[bin]]
-name = "radeon-bench"
+name = "amd-ai-bench"
 path = "src/main.rs"
 
 # Pure-Rust dependencies only, so the tool builds on a machine without a C compiler.

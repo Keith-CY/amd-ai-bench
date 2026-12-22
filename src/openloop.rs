@@ -269,7 +269,7 @@ pub fn openloop(ctx: &Ctx, tag: &str, cell: &Value, service_times: f64, records:
         match run {
             Ok(rows) => {
                 let entry = summarise(&rows, *multiplier, rate, seconds, seed);
-                eprintln!(
+                crate::say!(
                     "  {tag} open loop {}: {} of {} completed, {:.0}% within the interactive standard, backlog {:.1} → {:.1}",
                     name,
                     entry["completed"],

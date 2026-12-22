@@ -347,7 +347,7 @@ pub fn run(ctx: &Ctx, tag: &str) -> Result<Value> {
     let mut out = run_on(server.port, &bank, Some(&ctx.logs.join(format!("{tag}-quality-replies.jsonl"))), REQUEST_TIMEOUT);
     out["launch_flags"] = json!(["--jinja"]);
     let o = &out["overall"];
-    eprintln!("  {tag} quality: {}/{} correct, {} wrong, {} unparseable, {} failed requests", o["correct"], o["items"], o["wrong"], o["unparseable"], o["request_failed"]);
+    crate::say!("  {tag} quality: {}/{} correct, {} wrong, {} unparseable, {} failed requests", o["correct"], o["items"], o["wrong"], o["unparseable"], o["request_failed"]);
     Ok(out)
 }
 
@@ -619,7 +619,7 @@ mod tests {
     fn end_to_end_against_a_fake_server() {
         let b = bank();
         let t = Duration::from_secs(10);
-        let log = std::env::temp_dir().join(format!("radeon-bench-quality-{}.jsonl", std::process::id()));
+        let log = std::env::temp_dir().join(format!("amd-ai-bench-quality-{}.jsonl", std::process::id()));
         let clean = run_on(fake(vec![]), &b, Some(&log), t);
         assert_eq!((clean["status"].as_str(), clean["overall"]["correct"].as_u64(), clean["score"].as_f64()), (Some("complete"), Some(150), Some(1.0)));
         assert_eq!(clean["set"], json!({"version": "v1", "sha256": bank_sha256(), "items": 150}));

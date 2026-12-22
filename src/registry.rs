@@ -4,7 +4,8 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub const ENGINE: &str = "llama.cpp-b13304";
 
@@ -81,6 +82,82 @@ pub struct Model {
     pub draft: Option<FileEntry>,
     /// Present on embedding models only. The chat paths never run these.
     pub embedding: Option<EmbeddingSpec>,
+    /// Set on a model the user brought; never on a pinned one.
+    #[serde(skip)]
+    pub user: Option<UserModel>,
+}
+
+/// A model the user gave with `--model`: where it came from and where its first part is.
+#[derive(Clone, Debug)]
+pub struct UserModel {
+    /// `file` or `huggingface`.
+    pub source: String,
+    /// First part on this machine. Never written to a result.
+    pub first: PathBuf,
+    /// What is stored with the cell: file names, size, checksums and header facts. No folders.
+    pub info: serde_json::Value,
+}
+
+/// A llama.cpp build the user gave with `--engine-dir`. The folder is never written to a result.
+#[derive(Serialize, Clone, Debug)]
+pub struct UserEngine {
+    /// Backend id of its cells, e.g. `llamacpp-b13990-vulkan`.
+    pub backend: String,
+    /// How it reaches the hardware: rocm, vulkan or cpu.
+    pub channel: String,
+    /// What `llama-server --version` printed, e.g. `13990 (a1b2c3d)`.
+    pub version: String,
+    pub build: Option<u64>,
+    pub commit: Option<String>,
+    pub server_sha256: String,
+    /// Whether `llama-bench` sits beside the server.
+    pub has_bench: bool,
+    #[serde(skip)]
+    pub exe: PathBuf,
+}
+
+static USER_MODELS: Mutex<BTreeMap<String, Model>> = Mutex::new(BTreeMap::new());
+static USER_ENGINE: Mutex<Option<UserEngine>> = Mutex::new(None);
+
+/// Make a user model known under `id` for the rest of this process.
+pub fn register_model(id: &str, model: Model) {
+    USER_MODELS.lock().unwrap().insert(id.to_string(), model);
+}
+
+/// Use this build for the backend it names, for the rest of this process.
+pub fn set_user_engine(engine: UserEngine) {
+    *USER_ENGINE.lock().unwrap() = Some(engine);
+}
+
+/// The user's build, when `backend` is its backend id.
+pub fn user_engine(backend: &str) -> Option<UserEngine> {
+    USER_ENGINE.lock().unwrap().clone().filter(|e| e.backend == backend)
+}
+
+/// Whether weights of this size fit the graphics memory: the same rule for pinned and user models.
+pub fn fit(weights_gib: f64, vram_gib: Option<f64>) -> &'static str {
+    match vram_gib {
+        Some(v) if weights_gib > v => "too large",
+        Some(v) if weights_gib > 0.8 * v => "tight",
+        Some(_) => "fits",
+        None => "unknown",
+    }
+}
+
+/// One row of the pinned model list.
+#[derive(Serialize, Clone, Debug)]
+pub struct Listed {
+    pub id: String,
+    pub role: String,
+    pub quantization: String,
+    pub family: Option<String>,
+    pub weights_gib: f64,
+    pub fit: &'static str,
+}
+
+/// The pinned models with their size and whether each fits `vram_gib` of graphics memory.
+pub fn listing(vram_gib: Option<f64>) -> Vec<Listed> {
+    models().into_iter().map(|(id, m)| Listed { id, role: m.role.clone(), quantization: m.quantization.clone(), family: m.family.clone(), weights_gib: m.weights_gib(), fit: fit(m.weights_gib(), vram_gib) }).collect()
 }
 
 impl Model {
@@ -108,8 +185,9 @@ pub fn models() -> BTreeMap<String, Model> {
     doc.models
 }
 
+/// A pinned model, or one the user registered in this process.
 pub fn model(id: &str) -> Result<Model> {
-    models().remove(id).with_context(|| format!("unknown model {id}"))
+    models().remove(id).or_else(|| USER_MODELS.lock().unwrap().get(id).cloned()).with_context(|| format!("unknown model {id}"))
 }
 
 /// Resolve aliases in a `--models` list. `quant` stands for every model that belongs to a
@@ -225,17 +303,32 @@ pub struct Identity {
     pub temperature: f64,
     pub seed: u64,
     pub thinking: bool,
+    /// The three below are present only for a user model or a user build, so the digests of
+    /// pinned cells are unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_source: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub weights_bytes: Vec<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_source: Option<String>,
 }
 
 pub fn identity(gpu: &str, backend: &str, model_id: &str, server: &ServerParams) -> Result<Identity> {
-    let eng = engine();
-    let build = eng.builds.get(backend).with_context(|| format!("no {backend} build of the pinned engine"))?;
+    // A user build is identified by its version and the checksum of its server binary.
+    let (engine_tag, engine_sha256, engine_source) = match user_engine(backend) {
+        Some(u) => (format!("llama.cpp {}", u.version), u.server_sha256, Some("user".to_string())),
+        None => {
+            let eng = engine();
+            let build = eng.builds.get(backend).with_context(|| format!("no {backend} build of the pinned engine"))?;
+            (eng.source_tag.clone(), build.sha256.clone(), None)
+        }
+    };
     let m = model(model_id)?;
     Ok(Identity {
         gpu: gpu.into(),
         backend: backend.into(),
-        engine_tag: eng.source_tag.clone(),
-        engine_sha256: build.sha256.clone(),
+        engine_tag,
+        engine_sha256,
         model: model_id.into(),
         revision: m.revision.clone(),
         weights_sha256: m.files.iter().map(|f| f.sha256.clone()).collect(),
@@ -244,6 +337,9 @@ pub fn identity(gpu: &str, backend: &str, model_id: &str, server: &ServerParams)
         temperature: TEMPERATURE,
         seed: SEED,
         thinking: false,
+        model_source: m.user.as_ref().map(|u| u.source.clone()),
+        weights_bytes: if m.user.is_some() { m.files.iter().map(|f| f.size).collect() } else { Vec::new() },
+        engine_source,
     })
 }
 
@@ -289,6 +385,46 @@ mod tests {
             digest(&identity("other", "rocm", "qwen3-8b-q4", &base).unwrap()),
         ];
         assert!(others.iter().all(|d| d != &a));
+    }
+
+    fn user_model(sha: &str, size: u64) -> Model {
+        let file = FileEntry { path: Some("mine.gguf".into()), name: None, size, sha256: sha.into(), url: None };
+        Model { role: "user model".into(), repo: String::new(), revision: "local".into(), quantization: "Q4_K_M".into(), family: None, files: vec![file], draft: None, embedding: None, user: Some(UserModel { source: "file".into(), first: PathBuf::from("/nowhere/mine.gguf"), info: serde_json::json!({}) }) }
+    }
+
+    #[test]
+    fn user_models_and_builds_get_their_own_digests() {
+        let base = ServerParams::default();
+        // Pinned cells keep the identity they always had: none of the new fields appear.
+        let pinned = serde_json::to_string(&identity("gpu", "rocm", "qwen3-8b-q4", &base).unwrap()).unwrap();
+        assert!(!pinned.contains("model_source") && !pinned.contains("weights_bytes") && !pinned.contains("engine_source"));
+        assert!(model("registry-test-a").is_err());
+        register_model("registry-test-a", user_model(&"a".repeat(64), 100));
+        register_model("registry-test-b", user_model(&"b".repeat(64), 100));
+        register_model("registry-test-c", user_model(&"a".repeat(64), 101));
+        let id = identity("gpu", "vulkan", "registry-test-a", &base).unwrap();
+        assert_eq!((id.model_source.as_deref(), id.weights_bytes.as_slice(), id.revision.as_str()), (Some("file"), &[100u64][..], "local"));
+        // Never a folder in what is published.
+        assert!(!serde_json::to_string(&id).unwrap().contains("nowhere"));
+        let digests: Vec<String> = ["registry-test-a", "registry-test-b", "registry-test-c"].iter().map(|m| digest(&identity("gpu", "vulkan", m, &base).unwrap())).collect();
+        assert!(digests[0] != digests[1] && digests[0] != digests[2] && digests[1] != digests[2]);
+        assert!(!models().contains_key("registry-test-a"), "the pinned list stays the pinned list");
+
+        assert!(identity("gpu", "llamacpp-b13990-vulkan", "qwen3-8b-q4", &base).is_err());
+        set_user_engine(UserEngine { backend: "llamacpp-b13990-vulkan".into(), channel: "vulkan".into(), version: "13990 (a1b2c3d)".into(), build: Some(13990), commit: Some("a1b2c3d".into()), server_sha256: "c".repeat(64), has_bench: false, exe: PathBuf::from("/nowhere/llama-server") });
+        let own = identity("gpu", "llamacpp-b13990-vulkan", "qwen3-8b-q4", &base).unwrap();
+        assert_eq!((own.engine_source.as_deref(), own.engine_tag.as_str(), own.engine_sha256.as_str()), (Some("user"), "llama.cpp 13990 (a1b2c3d)", "c".repeat(64).as_str()));
+        assert!(!serde_json::to_string(&own).unwrap().contains("nowhere") && !serde_json::to_string(&user_engine("llamacpp-b13990-vulkan").unwrap()).unwrap().contains("nowhere"));
+        // The pinned backends are untouched by a registered build.
+        assert!(identity("gpu", "vulkan", "qwen3-8b-q4", &base).unwrap().engine_source.is_none() && user_engine("vulkan").is_none());
+    }
+
+    #[test]
+    fn fit_is_judged_against_graphics_memory() {
+        assert_eq!((fit(10.0, Some(8.0)), fit(7.0, Some(8.0)), fit(6.0, Some(8.0)), fit(6.0, None)), ("too large", "tight", "fits", "unknown"));
+        let rows = listing(Some(16.0));
+        assert_eq!(rows.len(), models().len());
+        assert!(rows.iter().any(|r| r.id == "qwen3-8b-q4" && r.fit == "fits") && rows.iter().any(|r| r.fit == "too large"));
     }
 
     #[test]

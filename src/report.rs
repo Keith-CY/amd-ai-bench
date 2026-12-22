@@ -115,8 +115,14 @@ pub(crate) fn split_backend(b: &str) -> (String, Option<&'static str>) {
     if let Some(c) = nice(b) {
         return ("llama.cpp".into(), Some(c));
     }
+    // A llama.cpp build the user brought: `llamacpp-b13990-vulkan` reads as llama.cpp b13990.
+    let own = |e: &str| match e.strip_prefix("llamacpp-") {
+        Some(build) if build.len() > 1 && build.starts_with('b') && build[1..].bytes().all(|d| d.is_ascii_digit()) => format!("llama.cpp {build}"),
+        Some("own") => "llama.cpp, own build".to_string(),
+        _ => e.to_string(),
+    };
     match b.rsplit_once('-').and_then(|(e, c)| nice(c).filter(|_| !e.is_empty()).map(|c| (e, c))) {
-        Some((e, c)) => (e.to_string(), Some(c)),
+        Some((e, c)) => (own(e), Some(c)),
         None => (if b.is_empty() { "?".into() } else { b.to_string() }, None),
     }
 }
@@ -286,10 +292,10 @@ pub fn render(doc: &Value) -> String {
         }
     }
     let gpu = doc["gpu_label"].as_str().unwrap_or("AMD GPU");
-    let mut h = format!("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>{} · radeon-bench</title><style>{CSS}</style><main>", esc(gpu));
+    let mut h = format!("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>{} · amd-ai-bench</title><style>{CSS}</style><main>", esc(gpu));
     let _ = write!(
         h,
-        "<h1>{}</h1><p class=sub>{} · {} preset · llama.cpp {} · radeon-bench {} · run <code>{}</code></p>",
+        "<h1>{}</h1><p class=sub>{} · {} preset · llama.cpp {} · amd-ai-bench {} · run <code>{}</code></p>",
         esc(gpu),
         esc(doc["started_utc"].as_str().unwrap_or("")),
         esc(doc["preset"].as_str().unwrap_or("")),
@@ -655,6 +661,10 @@ mod tests {
         assert_eq!(backend_label("ollama-rocm"), "ollama · ROCm");
         assert_eq!(backend_label("fastflowlm-npu"), "fastflowlm · NPU");
         assert_eq!(split_backend("openai-compatible"), ("openai-compatible".to_string(), None));
+        // A build the user brought names its build number; the pinned ids read as before.
+        assert_eq!(backend_label("llamacpp-b13990-vulkan"), "llama.cpp b13990 · Vulkan");
+        assert_eq!((backend_name("llamacpp-b13990-rocm"), backend_label("llamacpp-own-cpu")), ("llama.cpp b13990 · ROCm".to_string(), "llama.cpp, own build · CPU".to_string()));
+        assert_eq!((backend_label("vulkan"), backend_label("llamacpp-bx-vulkan")), ("llama.cpp · Vulkan".to_string(), "llamacpp-bx · Vulkan".to_string()));
         assert_eq!((backend_name("rocm"), backend_name("ollama-rocm"), backend_label("")), ("ROCm".to_string(), "ollama · ROCm".to_string(), "?".to_string()));
     }
 

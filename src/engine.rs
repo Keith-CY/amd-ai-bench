@@ -3,7 +3,7 @@
 //! Every file is checked against the registry SHA-256 before use. What the server log says it
 //! actually did is returned as evidence: a requested setting is not proof of an effective one.
 
-use crate::registry::{Build, Engine, FileEntry, Model};
+use crate::registry::{Build, Engine, FileEntry, Model, UserEngine};
 use anyhow::{Context, Result};
 use regex::Regex;
 use serde::Serialize;
@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -38,9 +38,18 @@ pub fn fail<T>(kind: &'static str, detail: impl Into<String>) -> Result<T> {
 }
 
 pub fn home() -> PathBuf {
-    std::env::var_os("RADEON_BENCH_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("radeon-bench"))
+    if let Some(dir) = std::env::var_os("AMD_AI_BENCH_HOME") {
+        return PathBuf::from(dir);
+    }
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    // The tool was called radeon-bench before: keep using a folder made under that name, so
+    // models and engines already downloaded are not fetched again.
+    let (new, old) = (home.join("amd-ai-bench"), home.join("radeon-bench"));
+    if !new.exists() && old.is_dir() {
+        old
+    } else {
+        new
+    }
 }
 
 /// SHA-256 of a file, remembered by size and mtime so large weights are hashed once.
@@ -55,6 +64,10 @@ pub fn sha256_file(path: &Path) -> Result<String> {
         if *size == meta.len() && *mtime == meta.mtime_nsec() + meta.mtime() * 1_000_000_000 {
             return Ok(digest.clone());
         }
+    }
+    if meta.len() > 1 << 30 {
+        // Minutes on a large model, so say what the pause is. It happens once per file.
+        crate::say!("Checksumming {} ({:.1} GB), once", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), meta.len() as f64 / 1e9);
     }
     let mut file = fs::File::open(path)?;
     let mut hasher = Sha256::new();
@@ -75,6 +88,39 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 
 /// A verified local copy of one pinned file: an existing one from `search`, or a download.
 pub fn obtain(entry: &FileEntry, url: &str, target: &Path, search: &[PathBuf], offline: bool) -> Result<PathBuf> {
+    obtain_with(entry, url, target, search, offline, None)
+}
+
+/// A curl that sends `bearer` as its authorization. The token goes in through standard input,
+/// so it never shows in the process list or in any message.
+pub fn curl(bearer: Option<&str>) -> Result<(Command, Option<String>)> {
+    let mut c = Command::new("curl");
+    c.args(["--fail", "--location", "--silent", "--show-error"]);
+    let config = match bearer {
+        Some(t) if !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')) => {
+            c.args(["--config", "-"]).stdin(Stdio::piped());
+            Some(format!("header = \"Authorization: Bearer {t}\"\n"))
+        }
+        Some(t) if !t.is_empty() => return fail("untested", "the access token holds characters a token never has"),
+        _ => {
+            c.stdin(Stdio::null());
+            None
+        }
+    };
+    Ok((c, config))
+}
+
+/// Start a command made by `curl` and hand it its configuration.
+pub fn spawn_curl(mut c: Command, config: Option<String>) -> Result<Child> {
+    let mut child = c.spawn().context("curl is required for downloads")?;
+    if let (Some(text), Some(mut pipe)) = (config, child.stdin.take()) {
+        pipe.write_all(text.as_bytes())?;
+    }
+    Ok(child)
+}
+
+/// `obtain`, with an optional bearer token for the download.
+pub fn obtain_with(entry: &FileEntry, url: &str, target: &Path, search: &[PathBuf], offline: bool, bearer: Option<&str>) -> Result<PathBuf> {
     let mut candidates = vec![target.to_path_buf()];
     for folder in search {
         for name in [entry.path.as_deref(), entry.name.as_deref()].into_iter().flatten() {
@@ -97,15 +143,12 @@ pub fn obtain(entry: &FileEntry, url: &str, target: &Path, search: &[PathBuf], o
     }
     let dir = target.parent().context("target has no parent")?;
     fs::create_dir_all(dir)?;
-    eprintln!("Downloading {} ({:.2} GB)", entry.label(), entry.size as f64 / 1e9);
+    crate::say!("Downloading {} ({:.2} GB)", entry.label(), entry.size as f64 / 1e9);
     let part = target.with_extension("part");
     // curl carries the TLS stack, which keeps this binary free of C dependencies.
-    let status = Command::new("curl")
-        .args(["--fail", "--location", "--silent", "--show-error", "--retry", "3", "--continue-at", "-", "--output"])
-        .arg(&part)
-        .arg(url)
-        .status()
-        .context("curl is required for downloads")?;
+    let (mut c, config) = curl(bearer)?;
+    c.args(["--retry", "3", "--continue-at", "-", "--output"]).arg(&part).arg(url);
+    let status = spawn_curl(c, config)?.wait()?;
     if !status.success() || fs::metadata(&part)?.len() != entry.size || sha256_file(&part)? != entry.sha256 {
         return fail("untested", format!("download of {} failed verification", entry.label()));
     }
@@ -161,6 +204,10 @@ pub fn engine_binary(engine: &Engine, build: &Build, search: &[PathBuf], offline
 
 /// Verified path of the first weight shard. All shards sit in one directory.
 pub fn model_files(id: &str, model: &Model, search: &[PathBuf], offline: bool) -> Result<PathBuf> {
+    // A user model was located and checksummed when it was registered.
+    if let Some(u) = &model.user {
+        return if u.first.is_file() { Ok(u.first.clone()) } else { fail("untested", format!("{id}: the model file is no longer there")) };
+    }
     let mut paths = Vec::new();
     for f in &model.files {
         let rel = f.path.clone().context("weight file without a path")?;
@@ -171,6 +218,47 @@ pub fn model_files(id: &str, model: &Model, search: &[PathBuf], offline: bool) -
         return fail("untested", "weight shards must sit in one directory");
     }
     Ok(paths.remove(0))
+}
+
+/// Build number and commit from the text `llama-server --version` prints, and the version as it
+/// is recorded: `13990 (a1b2c3d)`, or the first line when it has another shape.
+pub fn parse_version(text: &str) -> (String, Option<u64>, Option<String>) {
+    // Current builds: `version: 1.1.1-dev (build 13304, commit 2dbf557c4)`.
+    if let Some(c) = Regex::new(r"(?m)^version:\s*(\S+)\s*\(build\s+(\d+),\s*commit\s+([0-9a-fA-F]{4,40})\)").expect("static pattern").captures(text) {
+        return (format!("{} (build {}, {})", &c[1], &c[2], &c[3]), c[2].parse().ok(), Some(c[3].to_lowercase()));
+    }
+    if let Some(c) = Regex::new(r"(?m)^version:\s*(\d+)\s*\(([0-9a-fA-F]{4,40})\)").expect("static pattern").captures(text) {
+        return (format!("{} ({})", &c[1], &c[2]), c[1].parse().ok(), Some(c[2].to_lowercase()));
+    }
+    let first: String = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("unknown").chars().take(80).collect();
+    // A bare number is a build number; `1.1.1` is not build 1.
+    let build = Regex::new(r"^version:\s*(\d+)(\s|$)").expect("static pattern").captures(&first).and_then(|c| c[1].parse().ok());
+    (first.strip_prefix("version:").map_or(first.clone(), |v| v.trim().to_string()), build, None)
+}
+
+/// Device-name prefix the engine prints for a channel, as in `--list-devices`.
+pub fn device_prefix(channel: &str) -> &'static str {
+    match channel {
+        "rocm" => "ROCm",
+        "vulkan" => "Vulkan",
+        _ => "",
+    }
+}
+
+/// Describe a llama.cpp build the user points at: a folder that holds `llama-server` and maybe
+/// `llama-bench`. `channel` is how that build reaches the hardware; the tool cannot tell.
+pub fn describe_dir(dir: &Path, channel: &str) -> Result<UserEngine> {
+    if !matches!(channel, "rocm" | "vulkan" | "cpu") {
+        anyhow::bail!("the engine backend is rocm, vulkan or cpu, not {channel}");
+    }
+    let exe = fs::canonicalize(dir.join("llama-server")).ok().filter(|p| p.is_file()).with_context(|| format!("{} holds no llama-server", dir.display()))?;
+    let folder = exe.parent().context("binary has no directory")?.to_path_buf();
+    let mut c = command(&exe, &[("LD_LIBRARY_PATH".to_string(), folder.display().to_string())]);
+    let out = c.arg("--version").stdin(Stdio::null()).output().with_context(|| format!("cannot run {}", exe.display()))?;
+    let (version, build, commit) = parse_version(&format!("{}\n{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout)));
+    // The build number keeps this backend apart from the pinned one in every table.
+    let backend = build.map_or(format!("llamacpp-own-{channel}"), |b| format!("llamacpp-b{b}-{channel}"));
+    Ok(UserEngine { backend, channel: channel.into(), version, build, commit, server_sha256: sha256_file(&exe)?, has_bench: folder.join("llama-bench").is_file(), exe })
 }
 
 /// The extracted ROCm distribution: the explicit path, or a `runtime-*` folder near a search path.
@@ -318,7 +406,7 @@ pub fn exclusive(extra: &[PathBuf]) -> Result<Vec<fs::File>> {
         // SAFETY: flock on a file descriptor we own; no memory is involved.
         while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             if !told {
-                eprintln!("Waiting for another GPU job ({})", path.display());
+                crate::say!("Waiting for another GPU job ({})", path.display());
                 told = true;
             }
             std::thread::sleep(Duration::from_secs(5));
@@ -417,6 +505,36 @@ I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 18432, kv_unified =
         let clean: String = LOG.lines().filter(|l| !l.contains("fused")).map(|l| format!("{l}\n")).collect();
         assert_eq!(evidence(&format!("{clean}I resolve_fused_ops: fused top-k mask enabled\n"), "ROCm0").verdict, "full_offload");
         assert_eq!(evidence(&format!("{clean}ggml_vulkan: out of memory\n"), "ROCm0").verdict, "out_of_memory");
+    }
+
+    #[test]
+    fn a_user_build_is_described_without_its_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(parse_version("version: 13990 (A1B2c3d)\nbuilt with cc (Ubuntu 15.2.0) for x86_64-linux-gnu\n"), ("13990 (A1B2c3d)".to_string(), Some(13990), Some("a1b2c3d".into())));
+        assert_eq!(parse_version("\nllama-server custom build\nmore"), ("llama-server custom build".to_string(), None, None));
+        assert_eq!(parse_version("version: 77 unknown"), ("77 unknown".to_string(), Some(77), None));
+        assert_eq!(parse_version("").0, "unknown");
+        assert_eq!(parse_version("version: 1.1.1-dev (build 13304, commit 2dbf557c4)\nbuilt with GNU 11.4.0 for Linux x86_64\n"), ("1.1.1-dev (build 13304, 2dbf557c4)".to_string(), Some(13304), Some("2dbf557c4".into())));
+        assert_eq!(parse_version("version: 1.1.1-dev").1, None);
+
+        let dir = std::env::temp_dir().join(format!("amd-ai-bench-test-engine-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert!(describe_dir(&dir, "vulkan").unwrap_err().to_string().contains("holds no llama-server"));
+        let exe = dir.join("llama-server");
+        fs::write(&exe, "#!/bin/sh\necho 'version: 13990 (a1b2c3d)' >&2\necho 'built with cc for x86_64-linux-gnu' >&2\n").unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        let e = describe_dir(&dir, "vulkan").unwrap();
+        assert_eq!((e.backend.as_str(), e.channel.as_str(), e.version.as_str(), e.build, e.commit.as_deref(), e.has_bench), ("llamacpp-b13990-vulkan", "vulkan", "13990 (a1b2c3d)", Some(13990), Some("a1b2c3d"), false));
+        assert_eq!(e.server_sha256.len(), 64);
+        // What is stored with a result names the version and the checksum, never the folder.
+        let stored = serde_json::to_string(&e).unwrap();
+        assert!(!stored.contains("amd-ai-bench-test-engine-dir") && stored.contains("13990 (a1b2c3d)"));
+        fs::write(dir.join("llama-bench"), "").unwrap();
+        assert!(describe_dir(&dir, "rocm").unwrap().has_bench);
+        assert_eq!(describe_dir(&dir, "rocm").unwrap().backend, "llamacpp-b13990-rocm");
+        assert!(describe_dir(&dir, "cuda").is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

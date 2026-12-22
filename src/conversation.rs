@@ -124,7 +124,7 @@ pub fn conversation(ctx: &Ctx, tag: &str, records: &mut Vec<Record>) -> Result<V
     match stopped {
         Ok(None) => {
             if let (Some(first), Some(last)) = (out["turns"].get(0), out["turns"].as_array().and_then(|t| t.last())) {
-                eprintln!(
+                crate::say!(
                     "  {tag} conversation: first token {:.2} s at turn 1, {:.2} s at turn {} ({} tokens deep, {} reused)",
                     first["time_to_first_token"]["median"].as_f64().unwrap_or(f64::NAN),
                     last["time_to_first_token"]["median"].as_f64().unwrap_or(f64::NAN),

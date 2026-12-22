@@ -614,7 +614,7 @@ pub fn exercise(port: u16, spec: &EmbeddingSpec, plan: &Plan, tag: &str, entry: 
 
     let gathered = gather(&agent, port, &spec.prefix)?;
     let sanity = verdict(&gathered, spec.dimension);
-    eprintln!("  {tag} sanity: {}, repeat cosine {}, pairs ordered {}", sanity["status"].as_str().unwrap_or(""), sanity["repeat_cosine"], sanity["pairs"]["ordered_fraction"]);
+    crate::say!("  {tag} sanity: {}, repeat cosine {}, pairs ordered {}", sanity["status"].as_str().unwrap_or(""), sanity["repeat_cosine"], sanity["pairs"]["ordered_fraction"]);
     let passed = sanity["status"] == "passed";
     let failed_checks = sanity["failed_checks"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
     entry["sanity"] = sanity;
@@ -637,7 +637,7 @@ pub fn exercise(port: u16, spec: &EmbeddingSpec, plan: &Plan, tag: &str, entry: 
             }
             let row = sender.timed(&bodies, batch, plan.reps[index]);
             failed_requests += row["error_request_count"].as_u64().unwrap_or(0);
-            eprintln!(
+            crate::say!(
                 "  {tag} {name} x{batch}: {}",
                 match row["input_tokens_per_second"].as_f64() {
                     Some(tps) => format!("{tps:.0} tokens/s, {:.1} texts/s", row["texts_per_second"].as_f64().unwrap_or(0.0)),
@@ -726,7 +726,7 @@ pub fn run(b: &Block) -> Vec<Value> {
     let mut entries = Vec::new();
     for model_id in b.models {
         for backend in b.backends {
-            eprintln!("\n{model_id} on {backend} (embeddings)");
+            crate::say!("\n{model_id} on {backend} (embeddings)");
             let prepared = (|| -> Result<Value> {
                 let build = eng.builds.get(backend).with_context(|| format!("unknown backend {backend}"))?;
                 let exe = engine::engine_binary(&eng, build, b.search, b.offline)?;
@@ -737,11 +737,11 @@ pub fn run(b: &Block) -> Vec<Value> {
                 measure(&Ctx { exe: &exe, env: &env, device: &device, weights: &weights, logs: b.logs }, &b.plan, b.gpu, backend, model_id)
             })();
             let mut entry = prepared.unwrap_or_else(|e| {
-                eprintln!("  not measured: {e}");
+                crate::say!("  not measured: {e}");
                 json!({"protocol": PROTOCOL, "status": "failed", "failure": failure_of(&e), "detail": e.to_string(), "evidence": {}, "workloads": {}, "failed_requests": 0})
             });
             if entry["status"] == "failed" {
-                eprintln!("  failed: {}", entry["detail"].as_str().unwrap_or(""));
+                crate::say!("  failed: {}", entry["detail"].as_str().unwrap_or(""));
             }
             entry["model"] = json!(model_id);
             entry["backend"] = json!(backend);

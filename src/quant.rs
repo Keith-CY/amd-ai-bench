@@ -7,11 +7,18 @@ use serde_json::{json, Value};
 
 const TIER: &str = "2048/256";
 
-/// Family, precision and weight size of a pinned model, stored in each cell so a report can be
+/// Family, precision and weight size of a model, stored in each cell so a report can be
 /// rebuilt later without the registry of the day.
 pub fn describe(model_id: &str) -> Value {
     match registry::model(model_id) {
-        Ok(m) => json!({"family": m.family, "quantization": m.quantization, "weights_gib": m.weights_gib()}),
+        Ok(m) => {
+            let mut v = json!({"family": m.family, "quantization": m.quantization, "weights_gib": m.weights_gib()});
+            // A model the user brought also says what it is: file names, size, checksums, header facts.
+            for (k, x) in m.user.iter().flat_map(|u| u.info.as_object().into_iter().flatten()) {
+                v[k.as_str()] = x.clone();
+            }
+            v
+        }
         Err(_) => Value::Null,
     }
 }

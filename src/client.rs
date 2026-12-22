@@ -142,6 +142,13 @@ pub fn stream_chat_text(port: u16, payload: &Value, timeout: Duration, origin: I
 
 /// The same, against an explicit chat-completions address.
 pub fn stream_text_at(url: &str, payload: &Value, timeout: Duration, origin: Instant) -> (Record, String) {
+    crate::ui::request_begin(payload["max_tokens"].as_u64().unwrap_or(0) as u32);
+    let out = stream_inner(url, payload, timeout, origin);
+    crate::ui::request_end(out.0.failure.is_none());
+    out
+}
+
+fn stream_inner(url: &str, payload: &Value, timeout: Duration, origin: Instant) -> (Record, String) {
     let mut r = Record::default();
     let mut text = String::new();
     let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout_read(timeout).build();
@@ -223,6 +230,7 @@ pub fn stream_text_at(url: &str, payload: &Value, timeout: Duration, origin: Ins
             let reasoning = delta["reasoning_content"].as_str().or(delta["reasoning"].as_str()).unwrap_or("");
             if !content.is_empty() || !reasoning.is_empty() {
                 marks.push(stamp);
+                crate::ui::chunk(if content.is_empty() { reasoning } else { content });
                 if content.is_empty() {
                     r.reasoning_chunks += 1;
                 }

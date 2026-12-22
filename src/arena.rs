@@ -83,9 +83,14 @@ fn reproduce(doc: &Value, records: &Path) -> Result<()> {
 /// Reject anything the leaderboard could not show honestly.
 pub fn validate(doc: &Value) -> Result<()> {
     if doc["submission"]["schema"] != SCHEMA || doc["schema"] != "radeon-bench/result/1" {
-        bail!("not a radeon-bench submission");
+        bail!("not an amd-ai-bench submission");
     }
-    if doc["engine_tag"].as_str() != Some(registry::engine().source_tag.as_str()) {
+    // A cell with a model file or an engine build the user brought is ranked like the others.
+    // It cannot be recomputed from the pinned registry, so it is listed under its own name.
+    let own_model = |c: &Value| !c["identity"]["model_source"].is_null();
+    let own_engine = |c: &Value| c["engine_source"] == "user" || c["identity"]["engine_source"] == "user";
+    let all_own_engine = doc["cells"].as_array().is_some_and(|cells| cells.iter().filter(|c| c["identity"]["kind"] != "endpoint").all(own_engine) && cells.iter().any(own_engine));
+    if !all_own_engine && doc["engine_tag"].as_str() != Some(registry::engine().source_tag.as_str()) {
         bail!("engine {} is not the pinned release", doc["engine_tag"]);
     }
     if doc["gpu_label"].as_str().map_or(true, str::is_empty) || doc["probe"]["gpus"][0]["pci_device"].is_null() {
@@ -110,7 +115,7 @@ pub fn validate(doc: &Value) -> Result<()> {
             if registry::engine().builds.contains_key(c["backend"].as_str().unwrap_or("")) {
                 bail!("{name}: that engine name is taken by the built-in backends");
             }
-        } else if registry::model(c["model"].as_str().unwrap_or(""))?.is_embedding() {
+        } else if !own_model(c) && registry::model(c["model"].as_str().unwrap_or(""))?.is_embedding() {
             bail!("{name}: an embedding model cannot be a chat cell");
         }
         if c["status"] == "failed" {
@@ -131,6 +136,20 @@ pub fn validate(doc: &Value) -> Result<()> {
         }
         if c["evidence"]["verdict"] == "unexpected_fallback" {
             bail!("{name}: the model was not on the GPU");
+        }
+        if own_model(c) || own_engine(c) {
+            let named = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty() && s.len() <= 120);
+            let tier = &c["single"][RANKED_TIER];
+            if !named(&c["model"]) || !named(&c["backend"]) || (own_model(c) && c["identity"]["weights_bytes"].as_array().map_or(true, |w| w.is_empty() || w.iter().any(|b| b.as_u64().unwrap_or(0) == 0))) {
+                bail!("{name}: a result with your own model or engine must name both and carry the size of the model file");
+            }
+            if own_engine(c) && !c["backend"].as_str().unwrap_or("").starts_with("llamacpp-") {
+                bail!("{name}: a build of your own is filed under llamacpp-<build>-<channel>");
+            }
+            if tier["request_count"].as_u64().unwrap_or(0) < MIN_REQUESTS || tier["output_token_throughput_per_user"]["median"].as_f64().map_or(true, |v| !(v > 0.0 && v < 100_000.0)) {
+                bail!("{name}: needs at least {MIN_REQUESTS} valid {RANKED_TIER} requests");
+            }
+            continue;
         }
         // The board compares machines, so every row must be the same request against the same
         // settings. The digest is recomputed from the pinned registry and the default settings.
@@ -237,7 +256,7 @@ pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
         let doc = fs::read_to_string(&path).map_err(anyhow::Error::from).and_then(|t| Ok(serde_json::from_str::<Value>(&t)?)).and_then(|d| validate(&d).map(|_| d));
         let checked = doc.and_then(|d| {
             if name != file_name(&d) {
-                bail!("the file must keep the name radeon-bench gave it, {}", file_name(&d));
+                bail!("the file must keep the name amd-ai-bench gave it, {}", file_name(&d));
             }
             if !run_ids.insert(d["run_id"].as_str().unwrap_or("").to_string()) {
                 bail!("this run is already on the board");

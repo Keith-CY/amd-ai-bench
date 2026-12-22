@@ -176,7 +176,7 @@ fn software() -> Value {
         "vulkan_icd_files": icd,
         "linux_firmware_package": run("dpkg-query", &["-W", "-f=${Version}", "linux-firmware"]),
         "curl": first(run("curl", &["--version"])),
-        "rustc_used_to_build": option_env!("RADEON_BENCH_RUSTC"),
+        "rustc_used_to_build": option_env!("AMD_AI_BENCH_RUSTC"),
         "kfd_device_accessible": fs::OpenOptions::new().read(true).write(true).open("/dev/kfd").is_ok(),
         "render_nodes": dirs("/dev/dri").iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string())).filter(|n| n.starts_with("renderD")).collect::<Vec<_>>(),
     })
