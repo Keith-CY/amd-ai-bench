@@ -93,7 +93,7 @@ const CSP_SCRIPT: &str = "default-src 'none'; style-src 'unsafe-inline'; script-
 fn head(title: &str, csp: &str, current: &str) -> String {
     let mut h = format!(
         "<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\"><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>{}</title><style>{}{CSS}</style><main>",
-        esc(&if current == "index.html" { title.to_string() } else { format!("{title} · Radeon Arena") }),
+        esc(&if current == "index.html" { title.to_string() } else { format!("{title} · AMD AI Arena") }),
         report::CSS
     );
     let _ = write!(h, "<h1>{}</h1>", esc(title));
@@ -107,7 +107,7 @@ fn head(title: &str, csp: &str, current: &str) -> String {
 /// A report page as published on the site: no scripts can run on it, and it links back.
 pub fn report_page(html: &str) -> String {
     html.replacen("<meta charset=utf-8>", &format!("<meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP_STATIC}\">"), 1)
-        .replacen("<main>", "<main><p class=sub><a href=\"../index.html\">Radeon Arena</a> · full report of one run</p>", 1)
+        .replacen("<main>", "<main><p class=sub><a href=\"../index.html\">AMD AI Arena</a> · full report of one run</p>", 1)
 }
 
 struct Bar {
@@ -158,7 +158,7 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
     for r in rows {
         by_model.entry(r["model"].as_str().unwrap_or("?").to_string()).or_default().push(r);
     }
-    let mut h = head("Radeon Arena", CSP_SCRIPT, "index.html");
+    let mut h = head("AMD AI Arena", CSP_SCRIPT, "index.html");
     let _ = write!(
         h,
         "<p class=sub>Local AI speed on AMD Radeon and Ryzen AI systems, measured with amd-ai-bench. The built-in engine is llama.cpp {}; other engines are measured as the user runs them. {accepted} run{} · ranked on one user sending 2,048 tokens and receiving 256.</p><p class=sub>Results are self-reported unless marked verified. Every row links to its full report, including what the engine actually placed on the GPU.</p>",
