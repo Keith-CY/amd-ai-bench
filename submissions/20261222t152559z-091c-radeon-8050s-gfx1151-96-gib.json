@@ -1,0 +1,495 @@
+{
+  "cells": [
+    {
+      "backend": "ollama-rocm",
+      "concurrency": {},
+      "digest": "9f805e4f97cd8e61",
+      "efficiency": {
+        "basis": "package power reported by the chip during the one-user test, sampled once a second; not outlet power",
+        "energy_wh": 2.026,
+        "joules_per_output_token": 4.75,
+        "mean_power_w": 114.0,
+        "output_tokens": 1536,
+        "seconds": 64.0,
+        "status": "complete",
+        "tokens_per_second_per_watt": 0.386
+      },
+      "evidence": {
+        "engine": "ollama-rocm",
+        "engine_generate_tokens_per_second": 44.19889502762431,
+        "engine_read_tokens_per_second": 1110.8851836790022,
+        "engine_version": "0.40.25",
+        "largest_cached_tokens": null,
+        "placement": {
+          "context_tokens": 16384,
+          "format": "gguf",
+          "gpu_bytes": 22989064108.0,
+          "gpu_share": 1.0,
+          "loaded_bytes": 22989064108.0,
+          "parameter_size": "56.4B",
+          "quantization": "Q4_K_M",
+          "runner": "llamacpp"
+        },
+        "reports_cached_tokens": false,
+        "verdict": "external_engine"
+      },
+      "identity": {
+        "engine": "ollama-rocm",
+        "engine_version": "0.40.25",
+        "gpu": "Radeon 8050S (gfx1151, 96 GiB)",
+        "input_tolerance": 0.02,
+        "kind": "endpoint",
+        "loopback": true,
+        "model": "qwen4-35b-a3b-q4:latest",
+        "seed": 8050,
+        "temperature": 0.0
+      },
+      "memory": {
+        "cpu_temp_peak_c": 86.5,
+        "gpu_temp_peak_c": 73.0,
+        "gtt_used_peak_gib": 0.02,
+        "mem_available_min_gib": 12.84,
+        "samples": 78,
+        "soc_power_peak_w": 136.3,
+        "swap_free_min_gib": 7.9,
+        "vram_used_peak_gib": 22.23
+      },
+      "model": "qwen4-35b-a3b-q4",
+      "request_records": [
+        0,
+        9
+      ],
+      "score": 101.5,
+      "single": {
+        "2048/256": {
+          "benchmark_duration": 60.661416258,
+          "error_request_count": 0,
+          "failures": {},
+          "inter_token_latency": {
+            "max": 0.02274002328235294,
+            "median": 0.02271298785882353,
+            "min": 0.02270641482745098,
+            "n": 3,
+            "p90": 0.02274002328235294,
+            "p95": 0.02274002328235294,
+            "p99": 0.02274002328235294,
+            "tail_samples_short": true
+          },
+          "output_token_throughput": 12.660436359309635,
+          "output_token_throughput_per_user": {
+            "max": 44.04041798756567,
+            "median": 44.0276728986812,
+            "min": 43.975328766529245,
+            "n": 3,
+            "p90": 44.04041798756567,
+            "p95": 44.04041798756567,
+            "p99": 44.04041798756567,
+            "tail_samples_short": true
+          },
+          "request_count": 3,
+          "request_latency": {
+            "max": 7.622395871,
+            "median": 7.607855287,
+            "min": 7.587220182,
+            "n": 3,
+            "p90": 7.622395871,
+            "p95": 7.622395871,
+            "p99": 7.622395871,
+            "tail_samples_short": true
+          },
+          "request_throughput": 0.04945482952855327,
+          "server_decode_tokens_per_second": {
+            "max": 44.21416234887737,
+            "median": 44.19889502762431,
+            "min": 44.14554233488533,
+            "n": 3,
+            "p90": 44.21416234887737,
+            "p95": 44.21416234887737,
+            "p99": 44.21416234887737,
+            "tail_samples_short": true
+          },
+          "server_prefill_tokens_per_second": {
+            "max": 1152.247191011236,
+            "median": 1147.7336317851148,
+            "min": 1138.811771238201,
+            "n": 3,
+            "p90": 1152.247191011236,
+            "p95": 1152.247191011236,
+            "p99": 1152.247191011236,
+            "tail_samples_short": true
+          },
+          "time_to_first_token": {
+            "max": 1.823689934,
+            "median": 1.817719506,
+            "min": 1.795408278,
+            "n": 3,
+            "p90": 1.823689934,
+            "p95": 1.823689934,
+            "p99": 1.823689934,
+            "tail_samples_short": true
+          }
+        },
+        "512/128": {
+          "benchmark_duration": 56.389042293,
+          "error_request_count": 0,
+          "failures": {},
+          "inter_token_latency": {
+            "max": 0.0224648278503937,
+            "median": 0.02246264707874016,
+            "min": 0.022437116055118108,
+            "n": 3,
+            "p90": 0.0224648278503937,
+            "p95": 0.0224648278503937,
+            "p99": 0.0224648278503937,
+            "tail_samples_short": true
+          },
+          "output_token_throughput": 6.809833690820971,
+          "output_token_throughput_per_user": {
+            "max": 44.569007779049706,
+            "median": 44.51835068656949,
+            "min": 44.51402907066901,
+            "n": 3,
+            "p90": 44.569007779049706,
+            "p95": 44.569007779049706,
+            "p99": 44.569007779049706,
+            "tail_samples_short": true
+          },
+          "request_count": 3,
+          "request_latency": {
+            "max": 3.378320474,
+            "median": 3.370537598,
+            "min": 3.335548147,
+            "n": 3,
+            "p90": 3.378320474,
+            "p95": 3.378320474,
+            "p99": 3.378320474,
+            "tail_samples_short": true
+          },
+          "request_throughput": 0.05320182570953884,
+          "server_decode_tokens_per_second": {
+            "max": 44.928044928044926,
+            "median": 44.86505432877673,
+            "min": 44.86505432877673,
+            "n": 3,
+            "p90": 44.928044928044926,
+            "p95": 44.928044928044926,
+            "p99": 44.928044928044926,
+            "tail_samples_short": true
+          },
+          "server_prefill_tokens_per_second": {
+            "max": 1102.7837259100645,
+            "median": 1084.2105263157894,
+            "min": 1081.7610062893082,
+            "n": 3,
+            "p90": 1102.7837259100645,
+            "p95": 1102.7837259100645,
+            "p99": 1102.7837259100645,
+            "tail_samples_short": true
+          },
+          "time_to_first_token": {
+            "max": 0.525564295,
+            "median": 0.521023859,
+            "min": 0.48251501,
+            "n": 3,
+            "p90": 0.525564295,
+            "p95": 0.525564295,
+            "p99": 0.525564295,
+            "tail_samples_short": true
+          }
+        },
+        "8192/128": {
+          "benchmark_duration": 42.086403895,
+          "error_request_count": 0,
+          "failures": {},
+          "inter_token_latency": {
+            "max": 0.0233552775984252,
+            "median": 0.023307175251968508,
+            "min": 0.023307012354330706,
+            "n": 3,
+            "p90": 0.0233552775984252,
+            "p95": 0.0233552775984252,
+            "p99": 0.0233552775984252,
+            "tail_samples_short": true
+          },
+          "output_token_throughput": 9.124086746827528,
+          "output_token_throughput_per_user": {
+            "max": 42.90554210884042,
+            "median": 42.905242235029775,
+            "min": 42.81687493482963,
+            "n": 3,
+            "p90": 42.90554210884042,
+            "p95": 42.90554210884042,
+            "p99": 42.90554210884042,
+            "tail_samples_short": true
+          },
+          "request_count": 3,
+          "request_latency": {
+            "max": 10.372913438,
+            "median": 10.359140517,
+            "min": 10.358610948,
+            "n": 3,
+            "p90": 10.372913438,
+            "p95": 10.372913438,
+            "p99": 10.372913438,
+            "tail_samples_short": true
+          },
+          "request_throughput": 0.07128192770959006,
+          "server_decode_tokens_per_second": {
+            "max": 43.24324324324324,
+            "median": 43.24324324324324,
+            "min": 43.15576534052596,
+            "n": 3,
+            "p90": 43.24324324324324,
+            "p95": 43.24324324324324,
+            "p99": 43.24324324324324,
+            "tail_samples_short": true
+          },
+          "server_prefill_tokens_per_second": {
+            "max": 1111.7894451227785,
+            "median": 1110.8851836790022,
+            "min": 1108.3310792534487,
+            "n": 3,
+            "p90": 1111.7894451227785,
+            "p95": 1111.7894451227785,
+            "p99": 1111.7894451227785,
+            "tail_samples_short": true
+          },
+          "time_to_first_token": {
+            "max": 7.412922869,
+            "median": 7.39912926,
+            "min": 7.392490693,
+            "n": 3,
+            "p90": 7.412922869,
+            "p95": 7.412922869,
+            "p99": 7.412922869,
+            "tail_samples_short": true
+          }
+        }
+      },
+      "status": "complete"
+    }
+  ],
+  "energy": {
+    "reason": "no outlet power meter",
+    "status": "untested"
+  },
+  "engine_tag": "b13304",
+  "gpu_label": "Radeon 8050S (gfx1151, 96 GiB)",
+  "preset": "quick",
+  "probe": {
+    "amdgpu_parameters": {
+      "gttsize": null,
+      "lockup_timeout": "",
+      "mes": "0",
+      "no_system_mem_limit": "N",
+      "ppfeaturemask": "0xfff7bfff",
+      "runpm": "-1",
+      "sched_policy": "0",
+      "vm_size": "-1",
+      "vramlimit": null
+    },
+    "cpu": {
+      "amd_pstate": "active",
+      "boost": "1",
+      "cores": 12,
+      "energy_performance_preference": [
+        "balance_performance"
+      ],
+      "family": "26",
+      "governor": [
+        "powersave"
+      ],
+      "logical": 24,
+      "max_frequency_khz": 5057467,
+      "microcode": "0xb700037",
+      "model": "AMD RYZEN AI MAX 390 w/ Radeon 8050S",
+      "scaling_driver": [
+        "amd-pstate-epp"
+      ],
+      "simd": {
+        "avx2": true,
+        "avx512_bf16": true,
+        "avx512_vnni": true,
+        "avx512f": true
+      },
+      "smt": "on"
+    },
+    "gpus": [
+      {
+        "busy_percent_at_probe": 0,
+        "card": "card1",
+        "core_clock_levels": [
+          "0: 600Mhz",
+          "1: 605Mhz *",
+          "2: 2799Mhz"
+        ],
+        "dpm_force_performance_level": "auto",
+        "driver": "amdgpu",
+        "gtt_total_bytes": 16362381312,
+        "integrated": null,
+        "memory_clock_levels": [
+          "0: 400Mhz",
+          "1: 800Mhz",
+          "2: 1000Mhz *"
+        ],
+        "pci_device": "0x1586",
+        "pci_revision": "0xc2",
+        "pcie_link": [
+          "16.0 GT/s PCIe",
+          "16"
+        ],
+        "subsystem": [
+          "0x1f55",
+          "0x1011"
+        ],
+        "vbios_version": "113-STRXLGEN-001",
+        "visible_vram_total_bytes": 103079215104,
+        "vram_total_bytes": 103079215104,
+        "vram_used_bytes_at_probe": 188116992
+      }
+    ],
+    "kfd_nodes": [
+      {
+        "array_count": 4,
+        "device_id": "0x1586",
+        "fw_version": 34,
+        "gfx_target_version": 110501,
+        "local_mem_size_bytes": 0,
+        "max_engine_clk_ccompute_mhz": 5057,
+        "max_waves_per_simd": 16,
+        "sdma_fw_version": 18,
+        "simd_count": 64
+      }
+    ],
+    "loadavg_1m": 2.62,
+    "memory": {
+      "HugePages_Total": 0,
+      "MemTotal": 31957780,
+      "SwapTotal": 8388604,
+      "swappiness": 60,
+      "transparent_hugepage": "always [madvise] never",
+      "ttm_pages_limit": 3994722,
+      "unit": "kiB, except HugePages_Total (pages)"
+    },
+    "npu": {
+      "accel_drivers": [
+        "amdxdna"
+      ],
+      "amdxdna_loaded": true,
+      "note": "Presence only. No workload here runs on the NPU."
+    },
+    "schema": "radeon-bench/probe/1",
+    "sensors": {
+      "hwmon": [
+        {
+          "kinds": [
+            "temp"
+          ],
+          "name": "acpitz"
+        },
+        {
+          "kinds": [
+            "temp"
+          ],
+          "name": "r8169_0_c100:00"
+        },
+        {
+          "kinds": [
+            "temp"
+          ],
+          "name": "r8169_0_c400:00"
+        },
+        {
+          "kinds": [
+            "temp"
+          ],
+          "name": "nvme"
+        },
+        {
+          "kinds": [
+            "temp"
+          ],
+          "name": "k10temp"
+        },
+        {
+          "kinds": [
+            "temp"
+          ],
+          "name": "mt7925_phy0"
+        },
+        {
+          "kinds": [
+            "freq",
+            "in",
+            "power",
+            "temp"
+          ],
+          "name": "amdgpu"
+        },
+        {
+          "kinds": [],
+          "name": "hidpp_battery_0"
+        }
+      ],
+      "outlet_meter": null,
+      "rapl": [
+        {
+          "name": "package-0",
+          "readable_as_this_user": false
+        },
+        {
+          "name": "core",
+          "readable_as_this_user": false
+        }
+      ]
+    },
+    "software": {
+      "curl": "curl 8.18.0 (x86_64-pc-linux-gnu) libcurl/8.18.0 OpenSSL/3.5.5 zlib/1.3.1 brotli/1.2.0 zstd/1.5.7 libidn2/2.3.8 libpsl/0.21.2 libssh2/1.11.1 nghttp2/1.68.0 librtmp/2.3 mit-krb5/1.22.1 OpenLDAP/2.6.10",
+      "kfd_device_accessible": true,
+      "linux_firmware_package": "20260319.git217ca6e4.1ubuntu",
+      "mesa_package": "26.2.4-1ubuntu1~26.04.1",
+      "render_nodes": [
+        "renderD128"
+      ],
+      "rustc_used_to_build": null,
+      "vulkan_icd_files": [
+        "asahi_icd.json",
+        "freedreno_icd.json",
+        "gfxstream_vk_icd.json",
+        "intel_hasvk_icd.json",
+        "intel_icd.json",
+        "lvp_icd.json",
+        "nouveau_icd.json",
+        "radeon_icd.json",
+        "virtio_icd.json"
+      ]
+    },
+    "system": {
+      "bios_date": "10/28/2025",
+      "bios_version": "0.09",
+      "board": "A9 Mega",
+      "cmdline": [
+        "BOOT_IMAGE=<redacted>",
+        "root=<redacted>",
+        "ro",
+        "crashkernel=2G-4G:320M,4G-32G:512M,32G-64G:1024M,64G-128G:2048M,128G-:4096M"
+      ],
+      "in_container": false,
+      "kernel": "7.0.0-48-generic",
+      "os": "Ubuntu 26.04.1 LTS",
+      "platform_profile": null,
+      "product": "A9 Mega",
+      "vendor": "GEEKOM"
+    },
+    "tool_version": "0.2.0"
+  },
+  "run_id": "20261222T152559Z-091c",
+  "schema": "radeon-bench/result/1",
+  "started_utc": "2026-12-22T15:27:17Z",
+  "submission": {
+    "request_count": 9,
+    "requests_sha256": "ac43a34a097231061a1e500858a78ab3ff0cabe86550c3af787605ebd730168c",
+    "schema": "radeon-bench/submission/1"
+  },
+  "tool_version": "0.2.0"
+}
