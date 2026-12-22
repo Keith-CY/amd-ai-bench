@@ -627,6 +627,9 @@ pub fn exercise(port: u16, spec: &EmbeddingSpec, plan: &Plan, tag: &str, entry: 
     let mut sender = Sender { agent: &agent, port, prefix: &spec.prefix, dimension: spec.dimension, serial: 0 };
     let mut workloads = Map::new();
     let mut failed_requests = 0u64;
+    crate::ui::step("embed");
+    crate::ui::board("embeddings", "input tokens/s", &[]);
+    let mut shown: Vec<(String, Option<f64>)> = Vec::new();
     for (index, (name, target)) in sizes.into_iter().enumerate() {
         let bodies = pool(&agent, port, &spec.prefix, target, index as u64)?;
         let mut batches = Map::new();
@@ -635,7 +638,18 @@ pub fn exercise(port: u16, spec: &EmbeddingSpec, plan: &Plan, tag: &str, entry: 
             if name == "long" && batch > 8 {
                 continue;
             }
+            let label = format!("{} x{batch}", if name == "passage" { "para" } else { name });
+            crate::ui::board_row(&label, None, "", 1);
             let row = sender.timed(&bodies, batch, plan.reps[index]);
+            shown.push((label, row["input_tokens_per_second"].as_f64()));
+            // Every bar is redrawn against the fastest row so far, so they stay comparable.
+            let fastest = shown.iter().filter_map(|s| s.1).fold(1.0, f64::max);
+            for (label, tps) in &shown {
+                match tps {
+                    Some(tps) => crate::ui::board_row(label, Some(tps / fastest), &format!("{tps:.0}"), 2),
+                    None => crate::ui::board_row(label, None, "failed", 3),
+                }
+            }
             failed_requests += row["error_request_count"].as_u64().unwrap_or(0);
             crate::say!(
                 "  {tag} {name} x{batch}: {}",
@@ -727,6 +741,8 @@ pub fn run(b: &Block) -> Vec<Value> {
     for model_id in b.models {
         for backend in b.backends {
             crate::say!("\n{model_id} on {backend} (embeddings)");
+            crate::ui::cell(entries.len() + 1, b.models.len() * b.backends.len(), model_id, &crate::report::backend_label(backend), &["get ready", "embed"]);
+            crate::ui::step("get ready");
             let prepared = (|| -> Result<Value> {
                 let build = eng.builds.get(backend).with_context(|| format!("unknown backend {backend}"))?;
                 let exe = engine::engine_binary(&eng, build, b.search, b.offline)?;
@@ -741,7 +757,10 @@ pub fn run(b: &Block) -> Vec<Value> {
                 json!({"protocol": PROTOCOL, "status": "failed", "failure": failure_of(&e), "detail": e.to_string(), "evidence": {}, "workloads": {}, "failed_requests": 0})
             });
             if entry["status"] == "failed" {
+                crate::ui::result("failed", false);
                 crate::say!("  failed: {}", entry["detail"].as_str().unwrap_or(""));
+            } else {
+                crate::ui::result("done", true);
             }
             entry["model"] = json!(model_id);
             entry["backend"] = json!(backend);

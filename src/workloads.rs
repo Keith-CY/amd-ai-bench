@@ -36,7 +36,10 @@ pub fn context(ctx: &Ctx, tag: &str, max_input: u64, records: &mut Vec<Record>) 
     let overhead = template_overhead(port)?;
     let mut out = Map::new();
     let origin = Instant::now();
+    let name = |s: u64| if s < 1024 { format!("{s} in") } else { format!("{}k in", s / 1024) };
+    crate::ui::board("long input", "cold / cached", &sizes.iter().map(|s| name(*s)).collect::<Vec<_>>());
     for size in sizes {
+        crate::ui::board_row(&name(size), None, "", 1);
         let prompt = exact_prompt(port, size, overhead, 0)?;
         let mut cold: Vec<Record> = (0..2).map(|_| client::judge(ask(port, &prompt, CONTEXT_OUTPUT, Some(0), origin), size, CONTEXT_OUTPUT)).collect();
         ask_cached(port, &prompt, 1, origin); // fills the cache; excluded from results
@@ -44,7 +47,9 @@ pub fn context(ctx: &Ctx, tag: &str, max_input: u64, records: &mut Vec<Record>) 
         let c = metrics::aggregate(&cold.iter().collect::<Vec<_>>());
         let w = metrics::aggregate(&warm.iter().collect::<Vec<_>>());
         crate::say!("  {tag} context {size}: first token cold {:.2} s, cached {:.2} s", c.time_to_first_token.median.unwrap_or(f64::NAN), w.time_to_first_token.median.unwrap_or(f64::NAN));
-        crate::ui::sub(&format!("{size} in"), &format!("{:.1}s {:.2}s", c.time_to_first_token.median.unwrap_or(f64::NAN), w.time_to_first_token.median.unwrap_or(f64::NAN)));
+        let (cold_s, warm_s) = (c.time_to_first_token.median.unwrap_or(f64::NAN), w.time_to_first_token.median.unwrap_or(f64::NAN));
+        // The bar is the share of the cold wait that is left once the prompt is cached.
+        crate::ui::board_row(&name(size), Some(warm_s / cold_s), &format!("{cold_s:.1}s / {warm_s:.2}s"), if cold_s.is_nan() { 3 } else { 2 });
         out.insert(size.to_string(), json!({"cold": c, "cached": w, "cached_tokens": warm.iter().filter_map(|r| r.server_cache_n).max()}));
         for (list, label) in [(&mut cold, "cold"), (&mut warm, "cached")] {
             for r in list.iter_mut() {
@@ -67,12 +72,24 @@ pub fn sustained(ctx: &Ctx, tag: &str, duration: Duration) -> Result<Value> {
     let origin = Instant::now();
     let mut samples: Vec<(f64, f64)> = Vec::new(); // (end time, tokens per second)
     let mut failures = 0u32;
+    crate::ui::board("soak", "speed kept", &["start".to_string(), "now".to_string(), "kept".to_string(), "requests".to_string()]);
+    crate::ui::timed(duration);
     while origin.elapsed() < duration {
         let r = client::judge(ask(port, &prompt, 256, Some(0), origin), 2048, 256);
         match (r.ok, r.end, r.output_token_throughput_per_user) {
             (true, Some(end), Some(tps)) => samples.push((end, tps)),
             _ => failures += 1,
         }
+        // Live: the first thirty seconds against the last five requests.
+        let early: Vec<f64> = samples.iter().filter(|s| s.0 <= 30.0).map(|s| s.1).collect();
+        let late: Vec<f64> = samples.iter().rev().take(5).map(|s| s.1).collect();
+        if !early.is_empty() {
+            let (a, b) = (early.iter().sum::<f64>() / early.len() as f64, late.iter().sum::<f64>() / late.len() as f64);
+            crate::ui::board_row("start", Some(1.0), &format!("{a:.1} t/s"), 2);
+            crate::ui::board_row("now", Some(b / a), &format!("{b:.1} t/s"), 1);
+            crate::ui::board_row("kept", Some(b / a), &format!("{:.0}%", b / a * 100.0), if b / a >= 0.85 { 2 } else { 3 });
+        }
+        crate::ui::board_row("requests", None, &format!("{} ok, {failures} bad", samples.len()), 2);
         if failures > 5 {
             return fail("unsupported", "too many failed requests during the soak");
         }
@@ -156,18 +173,30 @@ pub fn sweep(ctx: &Ctx, tag: &str) -> Result<Value> {
     let free_bytes: u64 = std::fs::read_to_string("/proc/meminfo").ok().and_then(|t| t.lines().find(|l| l.starts_with("MemAvailable:")).and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())).map_or(u64::MAX, |kb| kb * 1024);
     let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
     let thread_list = threads.join(",");
+    crate::ui::board("settings scan", "writing, t/s", &["GPU scan".to_string(), "CPU scan".to_string()]);
     let eight = THREADS.to_string();
     for (label, extra) in [("gpu", vec!["-dev", ctx.device, "-ngl", "999", "-t", &thread_list, "-b", "512,2048", "-p", "512", "-n", "128", "-r", "3"]), ("cpu", vec!["-ngl", "0", "-t", &eight, "-b", "2048", "-p", "512", "-n", "64", "-r", "2"])] {
         if label == "cpu" && weights_bytes as f64 > free_bytes as f64 * 0.8 {
             cpu_baseline = json!({"status": "skipped", "reason": format!("the weights are {:.1} GiB and {:.1} GiB of system memory is free", gib(weights_bytes), gib(free_bytes))});
+            crate::ui::board_row("CPU scan", None, "skipped", 2);
             continue;
         }
+        crate::ui::board_row(if label == "gpu" { "GPU scan" } else { "CPU scan" }, None, "", 1);
         let run = Command::new(&bench).env_clear().envs(ctx.env.iter().cloned()).current_dir(bench.parent().unwrap_or(std::path::Path::new("/"))).arg("-m").arg(ctx.weights).args(["-fa", "1", "-o", "json"]).args(&extra).output()?;
         let stdout = String::from_utf8_lossy(&run.stdout).to_string();
         std::fs::write(ctx.logs.join(format!("{tag}-sweep-{label}.log")), format!("{stdout}\n{}", String::from_utf8_lossy(&run.stderr)))?;
         let rows = run.status.success().then(|| stdout.find('[').and_then(|start| serde_json::Deserializer::from_str(&stdout[start..]).into_iter::<Vec<Value>>().next()?.ok())).flatten();
         match (label, rows) {
-            (_, Some(rows)) => settings.extend(sweep_rows(&rows)),
+            (_, Some(rows)) => {
+                let found = sweep_rows(&rows);
+                let top = found.iter().filter_map(|s| s["generate_tokens_per_second"].as_f64()).fold(0.1, f64::max);
+                crate::ui::board_row(if label == "gpu" { "GPU scan" } else { "CPU scan" }, Some(1.0), &format!("{} settings", found.len()), 2);
+                for s in &found {
+                    let v = s["generate_tokens_per_second"].as_f64().unwrap_or(0.0);
+                    crate::ui::board_row(&format!("{}{}t b{}", if label == "cpu" { "c" } else { "" }, s["threads"], s["batch"]), Some(v / top), &format!("{v:.1}"), 2);
+                }
+                settings.extend(found)
+            }
             // The scan on the GPU is the test; without it there is nothing to report.
             ("gpu", None) => return fail("unsupported", format!("llama-bench exited with {}", run.status)),
             (_, None) => cpu_baseline = json!({"status": "failed", "reason": format!("llama-bench exited with {}", run.status)}),
@@ -187,7 +216,10 @@ pub fn llamabench(ctx: &Ctx, tag: &str) -> Result<Value> {
     }
     let base = ServerParams::default();
     let mut out = Map::new();
+    crate::ui::board("engine bench", "tokens/s", &["empty".to_string(), "4k deep".to_string()]);
     for (label, extra) in [("flat", ["-p", "512,4096", "-n", "128", "-d", "0"]), ("depth", ["-p", "0", "-n", "128", "-d", "4096"])] {
+        let stage = if label == "flat" { "empty" } else { "4k deep" };
+        crate::ui::board_row(stage, None, "", 1);
         let run = Command::new(&bench)
             .env_clear()
             .envs(ctx.env.iter().cloned())
@@ -202,6 +234,7 @@ pub fn llamabench(ctx: &Ctx, tag: &str) -> Result<Value> {
         if !run.status.success() {
             return fail("unsupported", format!("llama-bench exited with {}", run.status));
         }
+        crate::ui::board_row(stage, Some(1.0), "done", 2);
         let start = stdout.find('[').context("no JSON in llama-bench output")?;
         let rows: Vec<Value> = serde_json::Deserializer::from_str(&stdout[start..]).into_iter::<Vec<Value>>().next().context("empty llama-bench output")??;
         for row in rows {
@@ -215,6 +248,7 @@ pub fn llamabench(ctx: &Ctx, tag: &str) -> Result<Value> {
             if row["n_gpu_layers"].as_i64().unwrap_or(0) == 0 {
                 return fail("unexpected_fallback", "llama-bench reported no GPU layers");
             }
+            crate::ui::board_row(&name, None, &format!("{:.1}", row["avg_ts"].as_f64().unwrap_or(0.0)), 2);
             out.insert(name, json!({"tokens_per_second": row["avg_ts"], "stddev": row["stddev_ts"]}));
         }
     }

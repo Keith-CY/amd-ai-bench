@@ -135,6 +135,74 @@ pub fn markdown(doc: &Value) -> String {
 }
 
 /// The summary page for a terminal `w` columns wide.
+/// A few characters for the steps rail when an extra test ends: its one number.
+pub fn brief(name: &str, v: &Value) -> String {
+    let largest = |v: &Value| v["sizes"].as_object().and_then(|m| m.iter().filter_map(|(k, e)| Some((k.parse::<u64>().ok()?, e))).max_by_key(|x| x.0).map(|(k, e)| (k, e.clone())));
+    let text = match name {
+        "quality" => v["overall"]["correct"].as_u64().zip(v["overall"]["items"].as_u64()).map(|(c, n)| format!("{c}/{n}")),
+        "sustained" => v["retention"].as_f64().map(|r| format!("{:.0}% kept", r * 100.0)),
+        "context" => largest(v).and_then(|(k, e)| Some(format!("{}k {:.1}s", k / 1024, e["cold"]["time_to_first_token"]["median"].as_f64()?))),
+        "conversation" => v["turns"].as_array().and_then(|t| t.last()).and_then(|t| Some(format!("{:.2} s", t["time_to_first_token"]["median"].as_f64()?))),
+        "llamabench" => v["results"]["tg128"]["tokens_per_second"].as_f64().map(|t| format!("{t:.1}")),
+        "sweep" => v["fastest_generation"]["generate_tokens_per_second"].as_f64().map(|t| format!("{t:.1} best")),
+        _ => None,
+    };
+    text.unwrap_or_else(|| "done".into())
+}
+
+/// What the extra tests found, one plain sentence each, for the summary page.
+pub fn extras(doc: &Value) -> Vec<(u8, String)> {
+    let mut out = Vec::new();
+    let cells: Vec<&Value> = doc["cells"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    let many = cells.len() > 1;
+    for c in cells {
+        let on = if many { format!(" on {}", backend_label(c["backend"].as_str().unwrap_or(""))) } else { String::new() };
+        if let Some((right, n)) = c["quality"]["overall"]["correct"].as_u64().zip(c["quality"]["overall"]["items"].as_u64()) {
+            out.push((0, format!("{right} of {n} graded questions answered right{on}")));
+        }
+        if let Some(kept) = c["sustained"]["retention"].as_f64() {
+            let minutes = c["sustained"]["seconds"].as_u64().unwrap_or(0) / 60;
+            out.push((if kept >= 0.95 { 0 } else { 1 }, format!("kept {:.0}% of its speed over {minutes} minutes of non-stop writing{on}", (kept * 100.0).min(100.0))));
+        }
+        let sizes = c["context"]["sizes"].as_object().and_then(|m| m.iter().filter_map(|(k, e)| Some((k.parse::<u64>().ok()?, e))).max_by_key(|x| x.0));
+        if let Some((cold, warm)) = sizes.and_then(|(_, e)| e["cold"]["time_to_first_token"]["median"].as_f64().zip(e["cached"]["time_to_first_token"]["median"].as_f64())) {
+            let k = sizes.map_or(0, |s| s.0 / 1024);
+            out.push((0, format!("an input of {k}k tokens waits {cold:.1} s for the first word, {warm:.2} s once it is cached{on}")));
+        }
+        if let Some(t) = c["conversation"]["turns"].as_array().filter(|t| t.len() > 1) {
+            if let Some((a, b)) = t[0]["time_to_first_token"]["median"].as_f64().zip(t[t.len() - 1]["time_to_first_token"]["median"].as_f64()) {
+                out.push((0, format!("in a {}-turn chat the wait goes from {a:.2} s to {b:.2} s{on}", t.len())));
+            }
+        }
+    }
+    out
+}
+
+/// The embedding test's results, one line per model and engine. The header line comes first.
+fn embedding_rows(doc: &Value, name_w: usize) -> Vec<String> {
+    let entries: Vec<&Value> = doc["embeddings"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    let speed = |e: &Value, size: &str, batch: &str| e["workloads"][size]["batches"][batch]["input_tokens_per_second"].as_f64();
+    let top = entries.iter().filter_map(|e| speed(e, "passage", "8")).fold(1.0, f64::max);
+    let mut out = vec![format!("{{d:{}{}{}{}{}}}", pad("model · engine", name_w + 2), pad("tokens/s, paragraphs x8", 26), pad("texts/s", 9), pad("short x32", 11), "long x1")];
+    for e in entries {
+        let backend = e["backend"].as_str().unwrap_or("");
+        let label = pad(&format!("{} · {}", clean(e["model"].as_str().unwrap_or("")), channel(backend)), name_w + 2);
+        if e["status"] != "complete" {
+            out.push(format!("{label}{{r:did not finish}}"));
+            continue;
+        }
+        out.push(format!(
+            "{label}{} {{b:{:>6}}}   {}{}{}",
+            bar(speed(e, "passage", "8").unwrap_or(0.0) / top, 16, ramp_of(backend), '█', ' '),
+            num(speed(e, "passage", "8"), 0, ""),
+            pad(&num(e["workloads"]["passage"]["batches"]["8"]["texts_per_second"].as_f64(), 1, ""), 9),
+            pad(&num(speed(e, "short", "32"), 0, ""), 11),
+            num(speed(e, "long", "1"), 0, "")
+        ));
+    }
+    out
+}
+
 /// How an image engine reaches the hardware, as a reader says it.
 fn channel(backend: &str) -> String {
     match backend {
@@ -175,8 +243,9 @@ pub fn summary(doc: &Value, folder: &str, w: usize, copied: bool) -> Vec<String>
     let rows = rows(doc);
     let top = rows.iter().filter_map(|r| r.tps).fold(1.0, f64::max);
     let images: Vec<&Value> = doc["image_generation"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
-    let done = rows.iter().filter(|r| r.ok).count() + images.iter().filter(|e| e["status"] == "complete").count();
-    let mut out = vec![pad(&format!(" {{r:◆}} {{b:amd-ai-bench}}  {{g:finished}}  {{b:{}}}  {{d:{} of {} cells complete · run {}}}", clean(doc["gpu_label"].as_str().unwrap_or("")), done, rows.len() + images.len(), clean(doc["run_id"].as_str().unwrap_or(""))), w)];
+    let vectors_all: Vec<&Value> = doc["embeddings"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    let done = rows.iter().filter(|r| r.ok).count() + images.iter().chain(vectors_all.iter()).filter(|e| e["status"] == "complete").count();
+    let mut out = vec![pad(&format!(" {{r:◆}} {{b:amd-ai-bench}}  {{g:finished}}  {{b:{}}}  {{d:{} of {} cells complete · run {}}}", clean(doc["gpu_label"].as_str().unwrap_or("")), done, rows.len() + images.len() + vectors_all.len(), clean(doc["run_id"].as_str().unwrap_or(""))), w)];
     let name_w = w.saturating_sub(86).clamp(18, 28);
     let barw = 16;
     let mut table = vec![format!("{{d:{}{}{}{}{}{}{}}}", pad("model · engine", name_w + 2), pad("tokens/s", barw + 8), pad("first", 9), pad("power", 8), pad("per W", 7), pad("score", 7), "where it ran")];
@@ -206,12 +275,19 @@ pub fn summary(doc: &Value, folder: &str, w: usize, copied: bool) -> Vec<String>
     if !rows.is_empty() {
         out.extend(boxed(" tokens per second · one user, 2,048 in, 256 out ", "", table, w, h));
     }
+    let vectors = embedding_rows(doc, name_w);
+    if vectors.len() > 1 {
+        let h = vectors.len();
+        out.extend(boxed(" embeddings · input tokens per second ", "", vectors, w, h));
+    }
     let pictures = picture_rows(doc, name_w);
     if pictures.len() > 1 {
         let h = pictures.len();
         out.extend(boxed(" pictures · seconds each, same prompt and seeds ", "", pictures, w, h));
     }
     let mut found = findings(&rows);
+    found.extend(extras(doc));
+    found.truncate(7);
     // Pictures: name the quicker engine when the gap is real.
     let mut timed: Vec<(f64, &str)> = images.iter().filter(|e| e["status"] == "complete").filter_map(|e| Some((e["seconds_per_image"]["median"].as_f64()?, e["backend"].as_str()?))).collect();
     timed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -497,6 +573,7 @@ fn base64(data: &[u8]) -> String {
 
 /// Stay on the summary until the user leaves. Does nothing when there is no terminal to read keys from.
 pub fn show_summary(doc: &Value, out: &Path, with_site: bool) {
+    ui::unpublish();
     if !ui::interactive() {
         return;
     }
@@ -543,6 +620,20 @@ mod tests {
             cell("qwen4-35b-a3b-q4", "ollama-rocm", 44.0, 113.0, &[]),
             {"model": "big", "backend": "vulkan", "status": "failed", "single": {}, "concurrency": {}, "evidence": {}},
         ]})
+    }
+
+    #[test]
+    fn the_extra_tests_get_a_number_and_a_sentence() {
+        let cell = json!({"backend": "vulkan", "quality": {"overall": {"correct": 148, "items": 150}}, "sustained": {"retention": 1.0015, "seconds": 180},
+            "context": {"sizes": {"512": {"cold": {"time_to_first_token": {"median": 0.5}}, "cached": {"time_to_first_token": {"median": 0.05}}}, "8192": {"cold": {"time_to_first_token": {"median": 6.91}}, "cached": {"time_to_first_token": {"median": 0.056}}}}},
+            "conversation": {"turns": [{"time_to_first_token": {"median": 0.69}}, {"time_to_first_token": {"median": 0.6}}]}});
+        assert_eq!(brief("quality", &cell["quality"]), "148/150");
+        assert_eq!(brief("sustained", &cell["sustained"]), "100% kept");
+        assert_eq!(brief("context", &cell["context"]), "8k 6.9s");
+        assert_eq!(brief("conversation", &cell["conversation"]), "0.60 s");
+        assert_eq!(brief("openloop", &json!({})), "done");
+        let said: Vec<String> = extras(&json!({"cells": [cell]})).into_iter().map(|x| x.1).collect();
+        assert_eq!(said, ["148 of 150 graded questions answered right", "kept 100% of its speed over 3 minutes of non-stop writing", "an input of 8k tokens waits 6.9 s for the first word, 0.06 s once it is cached", "in a 2-turn chat the wait goes from 0.69 s to 0.60 s"]);
     }
 
     #[test]

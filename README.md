@@ -109,6 +109,16 @@ The image test has its own view: one row per picture, the denoising step of the 
 
 ![The image generation view](docs/screenshots/image.png)
 
+Every other test puts its own rows where the users were: the wait at each input size, cold and cached; the speed kept during a soak; right answers per subject; each arrival rate of the open-loop test; each turn of a chat; each setting of a scan; each batch of an embedding model. When a test ends, its one number stays on the steps list, and the summary page says it in a sentence.
+
+![The quality test](docs/screenshots/quality.png)
+
+![The soak test](docs/screenshots/soak.png)
+
+![The chat test](docs/screenshots/chat.png)
+
+![The summary after those tests](docs/screenshots/summary-tests.png)
+
 A model on the NPU has its own counters. The NPU has no load figure, so the view shows whether it is powered on, with the GPU's load beside it: on an NPU run the GPU should stay idle.
 
 ![The NPU view](docs/screenshots/npu.png)

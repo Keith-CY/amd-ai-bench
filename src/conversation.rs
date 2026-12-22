@@ -47,6 +47,8 @@ fn judge_turn(mut r: Record, turn: u32, previous_input: Option<u64>, output: u64
 /// returned. Records are appended either way.
 fn converse(port: u16, conversations: u32, turns: u32, output: u64, user_text: &dyn Fn(u32, u32) -> Result<String>, rows: &mut Vec<Record>) -> Result<Option<String>> {
     let origin = Instant::now();
+    crate::ui::board("chat", "wait at each turn", &(1..=turns).map(|t| format!("turn {t}")).collect::<Vec<_>>());
+    let mut slowest = 0.1f64;
     for conversation in 1..=conversations {
         let mut messages: Vec<Value> = Vec::new();
         let mut previous_input = None;
@@ -56,6 +58,10 @@ fn converse(port: u16, conversations: u32, turns: u32, output: u64, user_text: &
             let (raw, reply) = client::stream_chat_text(port, &payload, Duration::from_secs(3600), origin);
             let answered = raw.ok && !reply.is_empty();
             let mut r = judge_turn(raw, turn, previous_input, output);
+            if let Some(wait) = r.time_to_first_token {
+                slowest = slowest.max(wait);
+                crate::ui::board_row(&format!("turn {turn}"), Some(wait / slowest), &format!("{wait:.2}s {:.1}k", r.input_sequence_length.unwrap_or(0) as f64 / 1000.0), if conversation == conversations { 2 } else { 1 });
+            }
             if r.ok && reply.is_empty() {
                 r.ok = false;
                 r.failure = Some("empty_reply".into());

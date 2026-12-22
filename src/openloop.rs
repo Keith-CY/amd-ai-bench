@@ -253,7 +253,9 @@ pub fn openloop(ctx: &Ctx, tag: &str, cell: &Value, service_times: f64, records:
         }
         None => MULTIPLIERS.iter().enumerate().map(|(i, m)| (key(*m), *m, base * m, seconds, arrivals(opts.arrival, base * m, seconds, SEED + i as u64))).collect(),
     };
+    crate::ui::board("open loop", "answered in time", &ladder.iter().map(|l| l.0.clone()).collect::<Vec<_>>());
     for (i, (name, multiplier, rate, seconds, arrivals)) in ladder.iter().enumerate() {
+        crate::ui::board_row(name, None, &format!("{:.2} req/s", rate), 1);
         let (rate, seconds) = (*rate, *seconds);
         let seed = SEED + i as u64;
         let run = (|| -> Result<Vec<Record>> {
@@ -269,6 +271,8 @@ pub fn openloop(ctx: &Ctx, tag: &str, cell: &Value, service_times: f64, records:
         match run {
             Ok(rows) => {
                 let entry = summarise(&rows, *multiplier, rate, seconds, seed);
+                let good = entry["interactive_good_fraction"].as_f64().unwrap_or(0.0);
+                crate::ui::board_row(name, Some(good), &format!("{:.0}%, {:.0} queued", good * 100.0, entry["backlog_thirds"][2].as_f64().unwrap_or(0.0)), if good >= 0.5 { 2 } else { 3 });
                 crate::say!(
                     "  {tag} open loop {}: {} of {} completed, {:.0}% within the interactive standard, backlog {:.1} → {:.1}",
                     name,

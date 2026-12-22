@@ -278,6 +278,8 @@ pub fn run_on(port: u16, bank: &Bank, raw_log: Option<&Path>, timeout: Duration)
     let mut streak = 0usize;
     let mut aborted = false;
     let mut truncated = 0usize;
+    let mut live: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    crate::ui::board("quality", "correct of asked", &bank.categories.keys().cloned().collect::<Vec<_>>());
     for item in &bank.items {
         let mut row = json!({"id": item.id, "category": item.category});
         let reply = if aborted { Err("skipped_after_repeated_failures") } else { payload(bank, item).map_err(|_| "bad_item").and_then(|p| send(port, &p, timeout)) };
@@ -304,6 +306,11 @@ pub fn run_on(port: u16, bank: &Bank, raw_log: Option<&Path>, timeout: Duration)
             }
         };
         row["outcome"] = json!(outcome.name());
+        let seen = live.entry(item.category.clone()).or_default();
+        seen.1 += 1;
+        seen.0 += usize::from(outcome.name() == Outcome::Correct.name());
+        let whole = bank.items.iter().filter(|i| i.category == item.category).count();
+        crate::ui::board_row(&item.category, Some(seen.0 as f64 / seen.1 as f64), &format!("{} of {}", seen.0, seen.1), if seen.1 >= whole { 2 } else { 1 });
         questions.push(row);
     }
     let tally = |category: Option<&str>| {

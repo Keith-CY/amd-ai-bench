@@ -699,7 +699,7 @@ fn run(mut a: RunArgs) -> Result<()> {
                     let wanted = |t: &str| a.tests.iter().any(|x| x == t) || a.preset == Preset::Standard;
                     // Each extra test reports its own failure and never invalidates the cell.
                     let mut extra = |name: &str, result: Result<Value>| {
-                        ui::result(if result.is_ok() { "done" } else { "failed" }, result.is_ok());
+                        ui::result(&result.as_ref().map_or("failed".to_string(), |v| screens::brief(name, v)), result.is_ok());
                         cell[name] = result.unwrap_or_else(|e| json!({"status": "failed", "failure": e.downcast_ref::<engine::Fail>().map_or("untested", |f| f.kind), "detail": e.to_string()}));
                     };
                     if wanted("llamabench") && bench {

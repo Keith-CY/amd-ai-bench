@@ -108,6 +108,16 @@ struct State {
     /// The cell runs on the NPU: the panel shows what the NPU reports, with the GPU beside it.
     npu: bool,
     npu_name: String,
+    /// Set by a test that has its own rows to show in place of the users: sizes, rates, turns.
+    board: Option<Board>,
+}
+
+#[derive(Default, Clone)]
+struct Board {
+    title: String,
+    note: String,
+    /// Label, bar from 0 to 1 when there is one, value, and 0 waiting, 1 running, 2 done, 3 failed.
+    rows: Vec<(String, Option<f64>, String, u8)>,
 }
 
 #[derive(Default, Clone)]
@@ -237,7 +247,28 @@ pub fn cell(index: usize, total: usize, model: &str, backend: &str, steps: &[&st
         s.timed = None;
         s.users = 1;
         s.image = None;
+        s.board = None;
         s.npu = backend.to_lowercase().contains("npu");
+    });
+}
+
+/// Give the running test its own rows in place of the users. `labels` are shown as waiting.
+pub fn board(title: &str, note: &str, labels: &[String]) {
+    // The note shares the box's top edge with the title; one that does not fit is left out.
+    let note = if title.chars().count() + note.chars().count() <= 26 { note } else { "" };
+    with(|s| s.board = Some(Board { title: title.to_string(), note: note.to_string(), rows: labels.iter().map(|l| (l.clone(), None, String::new(), 0)).collect() }));
+}
+
+/// Set one row of the board, adding it when the label is new. `state` is 1 running, 2 done, 3 failed.
+pub fn board_row(label: &str, frac: Option<f64>, value: &str, state: u8) {
+    with(|s| {
+        if let Some(b) = s.board.as_mut() {
+            let row = (label.to_string(), frac.map(|f| f.clamp(0.0, 1.0)), value.to_string(), state);
+            match b.rows.iter_mut().find(|r| r.0 == label) {
+                Some(r) => *r = row,
+                None => b.rows.push(row),
+            }
+        }
     });
 }
 
@@ -250,6 +281,7 @@ pub fn image(total: usize, times: &[f64], step: u32, steps: u32, rate: f64, note
 /// Start a step. The one that was running is marked done.
 pub fn step(name: &str) {
     with(|s| {
+        s.board = None;
         for st in &mut s.steps {
             if st.state == 1 {
                 st.state = 2;
@@ -811,6 +843,10 @@ fn step_progress(s: &State) -> Option<(f64, String)> {
         let done = im.times.len() as f64 + if im.times.len() < im.total { im.step as f64 / im.steps.max(1) as f64 } else { 0.0 };
         return Some(((done / im.total.max(1) as f64).min(1.0), format!("image {}/{}", (im.times.len() + 1).min(im.total), im.total)));
     }
+    if let (Some(b), None) = (&s.board, s.timed) {
+        let done = b.rows.iter().filter(|r| r.3 >= 2).count();
+        return (!b.rows.is_empty()).then(|| (done as f64 / b.rows.len() as f64, format!("{done}/{}", b.rows.len())));
+    }
     let (at, d) = s.timed?;
     let e = at.elapsed().min(d);
     Some((e.as_secs_f64() / d.as_secs_f64().max(0.001), format!("{}/{}", clock(e.as_secs()), clock(d.as_secs()))))
@@ -877,7 +913,7 @@ fn header(s: &State, w: usize, banner: bool) -> String {
     }
     let r = format!("{{d:cell {} of {}}}  {{d:elapsed}} {{b:{}}}  {{d:{left}}}  {} {{b:{:.0}%}}", s.cell.0, s.cell.1, clock(elapsed), bar(done, 10, &GREEN, '━', '━'), done * 100.0);
     let l = format!(" {{r:◆}} {{b:amd-ai-bench}}  {{b:{model}}} {{d:on}} {{o:{backend}}}");
-    format!("{}{r} ", pad(&l, w.saturating_sub(vis(&r) + 1)))
+    format!("{} {r} ", pad(&l, w.saturating_sub(vis(&r) + 2)))
 }
 
 fn gpu_lines(s: &State, w: usize) -> Vec<String> {
@@ -907,6 +943,28 @@ fn npu_lines(s: &State, w: usize) -> Vec<String> {
         row("gpu  ", x.busy.map(|b| b / 100.0), &HEAT, format!("{{b:{:>3.0}%}} {{d:should stay idle}}", x.busy.unwrap_or(0.0))),
         row("power", x.power.map(|p| p / 140.0), &HEAT, format!("{{b:{:>3.0} W}}", x.power.unwrap_or(0.0))),
     ]
+}
+
+/// The rows a test asked for, keeping the running one in view.
+fn board_rows(b: &Board, n: usize) -> Vec<String> {
+    let at = b.rows.iter().position(|r| r.3 == 1).or_else(|| b.rows.iter().rposition(|r| r.3 >= 2)).unwrap_or(0);
+    let first = (at + 2).saturating_sub(n).min(b.rows.len().saturating_sub(n));
+    b.rows
+        .iter()
+        .skip(first)
+        .take(n)
+        .map(|(label, frac, value, state)| {
+            let (label, value) = (pad(&clean(label), 9), clean(value));
+            let ramp = if *state == 3 { &HEAT } else { &ORANGE };
+            let bar = bar(frac.unwrap_or(0.0), 8, ramp, '━', '╌');
+            match state {
+                1 => format!("{{b:{label}}} {bar} {}", if value.is_empty() { "{y:running}".to_string() } else { format!("{{y:{value}}}") }),
+                2 => format!("{{d:{label}}} {bar} {{b:{value}}}"),
+                3 => format!("{{d:{label}}} {bar} {{r:{value}}}"),
+                _ => format!("{{d:{label}}} {bar} {{d:waiting}}"),
+            }
+        })
+        .collect()
 }
 
 /// One row per picture: how long it took, or how far the one being drawn has got.
@@ -1025,6 +1083,12 @@ fn tall(s: &State, w: usize, rows: usize) -> Vec<String> {
             let h = r.len();
             out.extend(boxed(" pictures ", &clean(&im.note), r, w, h));
         }
+        None if s.board.is_some() => {
+            let b = s.board.as_ref().expect("checked");
+            let r = board_rows(b, keep);
+            let h = r.len().max(1);
+            out.extend(boxed(&format!(" {} ", clean(&b.title)), &clean(&b.note), r, w, h));
+        }
         None => {
             let mut r = user_rows(s);
             if r.len() > keep {
@@ -1075,9 +1139,10 @@ fn panel(s: &State, rows: usize) -> Vec<String> {
     chart.push(summary(s));
     let users = user_rows(s);
     let title = if s.users == 1 { " 1 user ".to_string() } else { format!(" {} users ", s.users) };
-    let right = match &s.image {
-        Some(im) => hjoin(boxed(" denoising steps per second, live ", "last 88 s", chart, 52, 8), boxed(" pictures ", &clean(&im.note), image_rows(im, 8), 36, 8)),
-        None => hjoin(boxed(" tokens per second, live ", "last 88 s", chart, 52, 8), boxed(&title, "", users, 36, 8)),
+    let right = match (&s.image, &s.board) {
+        (Some(im), _) => hjoin(boxed(" denoising steps per second, live ", "last 88 s", chart, 52, 8), boxed(" pictures ", &clean(&im.note), image_rows(im, 8), 36, 8)),
+        (None, Some(b)) => hjoin(boxed(" tokens per second, live ", "last 88 s", chart, 52, 8), boxed(&format!(" {} ", clean(&b.title)), &clean(&b.note), board_rows(b, 8), 36, 8)),
+        (None, None) => hjoin(boxed(" tokens per second, live ", "last 88 s", chart, 52, 8), boxed(&title, "", users, 36, 8)),
     };
     let lower = match s.npu {
         true => hjoin(boxed(" npu ", "awake = powered on, not load", npu_lines(s, 18), 52, 4), boxed(" engine ", "", engine_lines(s), 36, 4)),
@@ -1201,6 +1266,13 @@ fn score(s: &State, w: usize) -> Vec<String> {
 
 fn alive(pid: u64) -> bool {
     pid > 0 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0
+}
+
+/// The run is over: `status` and `watch` in another terminal stop reporting it as running.
+pub fn unpublish() {
+    if PUBLISH.swap(false, Relaxed) {
+        let _ = std::fs::remove_file(crate::engine::home().join("live.json"));
+    }
 }
 
 /// One line about the run in progress on this machine, for `status`.
@@ -1335,6 +1407,22 @@ mod tests {
         s.npu = true;
         let f = frame(&s, Theme::Panel, 64, 50);
         assert!(f.iter().all(|l| vis(l) == 64) && f.join("\n").contains("pictures") && f.join("\n").contains("awake"));
+    }
+
+    #[test]
+    fn a_test_can_show_its_own_rows() {
+        let mut s = sample_state();
+        s.timed = None;
+        s.board = Some(Board { title: "long input".into(), note: "cold / cached".into(), rows: vec![("4k".into(), Some(0.1), "1.9s / 0.21s".into(), 2), ("8k".into(), None, String::new(), 1), ("16k".into(), None, String::new(), 0)] });
+        let f = panel(&s, 40);
+        assert!(f.iter().all(|l| vis(l) == 116));
+        let all = f.join("\n");
+        for want in ["long input", "cold / cached", "1.9s / 0.21s", "running", "waiting", "1/3"] {
+            assert!(all.contains(want), "{want} missing");
+        }
+        assert!(!all.contains("8 users ─"));
+        let t = frame(&s, Theme::Panel, 70, 44);
+        assert!(t.iter().all(|l| vis(l) == 70) && t.join("\n").contains("long input"));
     }
 
     fn sample_state() -> State {
