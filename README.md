@@ -4,8 +4,8 @@ This branch holds the results shown on the Radeon Arena site and the workflow th
 
 ## Add a result
 
-1. Run the benchmark: `radeon-bench run`
-2. Check it and write the submission file: `radeon-bench submit <run folder>`
+1. Run the benchmark: `amd-ai-bench run`
+2. Check it and write the submission file: `amd-ai-bench submit <run folder>`
 3. Add the file it wrote to `submissions/`, keeping the name it was given, and open a pull request against this branch. The command prints the name and these steps.
 
 A check validates the file. Once merged, the site rebuilds on its own.
@@ -13,9 +13,9 @@ A check validates the file. Once merged, the site rebuilds on its own.
 ## Rules
 
 - A pull request adds new files under `submissions/` and touches nothing else. Published results are never edited or deleted. To correct a result, submit a new run.
-- The file is the one `radeon-bench submit` wrote, with its name and contents unchanged. One run is listed once.
+- The file is the one `amd-ai-bench submit` wrote, with its name and contents unchanged. One run is listed once.
 - Only runs with the default settings and the pinned engine and model files are accepted. The check recomputes this.
-- A run of a server you started yourself (`radeon-bench run --endpoint ...`) is accepted too, with any engine and any model. It is listed under the engine and channel it names, for example `ollama · ROCm` or `fastflowlm · NPU`. The server must be on the machine that is measured, and the built-in names `rocm` and `vulkan` cannot be used for it. What such an engine says about itself, such as how much of the model is on the GPU, is shown as its own claim.
+- A run of a server you started yourself (`amd-ai-bench run --endpoint ...`) is accepted too, with any engine and any model. It is listed under the engine and channel it names, for example `ollama · ROCm` or `fastflowlm · NPU`. The server must be on the machine that is measured, and the built-in names `rocm` and `vulkan` cannot be used for it. What such an engine says about itself, such as how much of the model is on the GPU, is shown as its own claim.
 - Sending the per-request records is optional: add `requests.jsonl` as `submissions/<same name>.requests.jsonl`. The check recomputes the ranked figures from them. If they match, the run is marked reproducible; if they do not, the pull request fails.
 - A result more than 25% from the usual figure for the same machine, model, engine and channel is marked as needing review. It stays listed.
 
