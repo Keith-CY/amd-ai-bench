@@ -1,0 +1,464 @@
+//! Measure a server the user already started: Ollama, LM Studio, vLLM, a self-built llama.cpp,
+//! anything that speaks the OpenAI chat-completions protocol on this machine.
+//!
+//! The tool cannot ask such a server to tokenize, so prompts are sized by two small probe
+//! requests and the token count the server reports back. A request counts when its input is
+//! within `INPUT_TOLERANCE` of the target and its output is exactly the asked length. Every
+//! prompt starts with a different line, so a server that reuses a cached prefix has none to reuse.
+//!
+//! Only a loopback address is accepted: the result is filed under this machine's hardware, so
+//! the model has to run on it.
+
+use crate::client::{self, Profile, Record};
+use crate::registry::{SEED, TEMPERATURE};
+use crate::{engine, load, metrics, quality, sensors, Plan, CONCURRENCY_REQUEST};
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// How far the input length may be from the target and still count.
+pub const INPUT_TOLERANCE: f64 = 0.02;
+/// What a cell measured this way carries as its placement verdict: the engine is not ours to inspect.
+pub const VERDICT: &str = "external_engine";
+const WORDS: [&str; 12] = ["alpha", "bench", "median", "sample", "token", "vector", "result", "record", "window", "buffer", "latency", "queue"];
+const TASK: &str = "\n\nIgnore the list above. Write a very long story about a lighthouse keeper and the ships that pass. Keep writing; do not stop and do not summarise.";
+
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub port: u16,
+    pub profile: Profile,
+    /// Short engine name shown as the backend: ollama, vllm, lmstudio, llama.cpp, openai-compatible.
+    pub engine: String,
+    pub version: Option<String>,
+    pub model: String,
+}
+
+/// Split `http://localhost:11434/v1` into a port and a path prefix. Loopback only.
+pub fn parse(url: &str) -> Result<(u16, String)> {
+    let rest = url.trim().strip_prefix("http://").with_context(|| format!("{url}: the address must start with http://"))?;
+    let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
+    let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
+        let (h, p) = v6.split_once(']').context("bad address")?;
+        (h, p.strip_prefix(':'))
+    } else {
+        authority.rsplit_once(':').map_or((authority, None), |(h, p)| (h, Some(p)))
+    };
+    if !matches!(host, "localhost" | "127.0.0.1" | "::1") {
+        bail!("{host}: only a server on this machine can be measured (localhost or 127.0.0.1), because the result is filed under this machine's hardware");
+    }
+    let port: u16 = port.map_or(Ok(80), str::parse).with_context(|| format!("{url}: bad port"))?;
+    let path = path.trim_matches('/');
+    Ok((port, if path.is_empty() { "/v1".to_string() } else { format!("/{path}") }))
+}
+
+fn get(port: u16, path: &str) -> Option<Value> {
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build();
+    agent.get(&format!("http://127.0.0.1:{port}{path}")).call().ok()?.into_json().ok()
+}
+
+/// What Ollama says about a loaded model: how much of it sits in graphics memory, the context
+/// it was loaded with and the precision of the weights. `None` when the model is not loaded.
+pub fn ollama_facts(ps: &Value, model: &str) -> Option<Value> {
+    let m = ps["models"].as_array()?.iter().find(|m| m["name"] == model || m["model"] == model || m["name"].as_str().is_some_and(|n| n.strip_suffix(":latest") == Some(model)))?;
+    let (size, vram) = (m["size"].as_f64()?, m["size_vram"].as_f64().unwrap_or(0.0));
+    Some(json!({
+        "loaded_bytes": size,
+        "gpu_bytes": vram,
+        "gpu_share": (size > 0.0).then(|| (vram / size * 1000.0).round() / 1000.0),
+        "context_tokens": m["context_length"].as_u64(),
+        "quantization": m["details"]["quantization_level"],
+        "parameter_size": m["details"]["parameter_size"],
+        "format": m["details"]["format"],
+        "runner": m["runner"],
+    }))
+}
+
+/// Name the engine from the addresses each one is known to answer. A guess the user can override.
+fn identify(port: u16, prefix: &str) -> (String, Option<String>) {
+    let text = |v: &Value| v.as_str().map(str::to_string);
+    if let Some(v) = get(port, "/props").filter(|v| v["default_generation_settings"].is_object() || v["build_info"].is_string()) {
+        return ("llama.cpp".into(), text(&v["build_info"]));
+    }
+    if let Some(v) = get(port, "/api/version").filter(|v| v["version"].is_string()) {
+        return ("ollama".into(), text(&v["version"]));
+    }
+    if get(port, "/api/v0/models").is_some_and(|v| v["data"].is_array()) {
+        return ("lmstudio".into(), None);
+    }
+    if let Some(v) = get(port, "/version").filter(|v| v["version"].is_string()) {
+        return ("vllm".into(), text(&v["version"]));
+    }
+    if prefix.starts_with("/api/v1") {
+        return ("lemonade".into(), None);
+    }
+    ("openai-compatible".into(), None)
+}
+
+/// Find out what is listening: which model to ask for and which engine it is.
+pub fn discover(url: &str, model: Option<&str>, name: Option<&str>) -> Result<Target> {
+    let (port, prefix) = parse(url)?;
+    // Some servers list their whole catalogue; only what is installed can be asked for.
+    let entries: Vec<Value> = get(port, &format!("{prefix}/models")).and_then(|v| v["data"].as_array().cloned()).unwrap_or_default().into_iter().filter(|m| m["installed"] != false).collect();
+    let listed: Vec<String> = entries.iter().filter_map(|m| m["id"].as_str().map(str::to_string)).collect();
+    let model = match (model, listed.as_slice()) {
+        (Some(m), _) => m.to_string(),
+        (None, [only]) => only.clone(),
+        (None, []) => bail!("nothing answered at {url}/models; start the server first, or name the model with --endpoint-model"),
+        (None, many) => bail!("the server lists {} models; pick one with --endpoint-model: {}", many.len(), many.join(", ")),
+    };
+    let (mut engine, version) = identify(port, &prefix);
+    // FastFlowLM answers the Ollama version route too. Its model list says who it is and whether
+    // the model runs on the NPU, which is a different thing to rank than the GPU.
+    if let Some(entry) = entries.iter().find(|m| m["id"] == model.as_str()) {
+        if entry["owned_by"] == "FastFlowLM" {
+            engine = "fastflowlm".into();
+        }
+        if entry["device"] == "npu" {
+            engine.push_str("-npu");
+        }
+        // FastFlowLM's GPU path is hip-ep, which sits on the ROCm runtime.
+        if entry["device"] == "gpu" && engine == "fastflowlm" {
+            engine.push_str("-rocm");
+        }
+    }
+    let engine = name.map_or(engine, |n| n.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).take(24).collect::<String>().to_lowercase());
+    if engine.is_empty() {
+        bail!("--endpoint-name needs letters or digits");
+    }
+    let generic = engine != "llama.cpp";
+    Ok(Target { port, profile: Profile { prefix, model: Some(model.clone()), generic }, engine, version, model })
+}
+
+/// `pairs` word-and-number pairs behind a first line no other request shares.
+fn text(pairs: u64, salt: u64) -> String {
+    let list: Vec<String> = (0..pairs).map(|i| format!("{} {}", WORDS[((i + salt) % 12) as usize], 1000 + (i * 7919 + salt) % 9000)).collect();
+    format!("Session {}.\n{}{TASK}", 10_000 + salt % 90_000, list.join(" "))
+}
+
+fn payload(t: &Target, prompt: &str, max_tokens: u64) -> Value {
+    client::adapt(&t.profile, json!({
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": true,
+        "stream_options": {"include_usage": true},
+        "max_tokens": max_tokens,
+        "temperature": TEMPERATURE,
+        "seed": SEED,
+        "cache_prompt": false,
+        "ignore_eos": true,
+        "chat_template_kwargs": {"enable_thinking": false},
+    }))
+}
+
+fn ask(t: &Target, prompt: &str, max_tokens: u64, origin: Instant) -> Record {
+    client::stream_text_at(&client::chat_url(t.port, &t.profile), &payload(t, prompt, max_tokens), Duration::from_secs(3600), origin).0
+}
+
+/// Input tokens as a straight line in the number of pairs, from two small probes.
+#[derive(Clone, Copy, Debug)]
+pub struct Sizing {
+    fixed: f64,
+    per_pair: f64,
+}
+
+impl Sizing {
+    pub fn pairs_for(&self, tokens: u64) -> u64 {
+        ((tokens as f64 - self.fixed) / self.per_pair).round().max(1.0) as u64
+    }
+}
+
+fn calibrate(t: &Target) -> Result<Sizing> {
+    let count = |pairs: u64| -> Result<f64> {
+        let r = ask(t, &text(pairs, 1), 1, Instant::now());
+        match r.input_sequence_length {
+            Some(n) if n > 0 => Ok(n as f64),
+            _ => engine::fail("unsupported", format!("the server did not report token counts ({}); it must support stream_options.include_usage", r.failure.unwrap_or_else(|| "no usage block".into()))),
+        }
+    };
+    let (small, large) = (count(100)?, count(300)?);
+    let per_pair = (large - small) / 200.0;
+    if !(per_pair > 0.5) {
+        return engine::fail("unsupported", "the reported input length does not grow with the prompt");
+    }
+    Ok(Sizing { fixed: small - 100.0 * per_pair, per_pair })
+}
+
+/// The same rule as the built-in engine, except that the input may be `INPUT_TOLERANCE` off.
+pub fn judge(mut r: Record, input: u64, output: u64) -> Record {
+    if !r.ok {
+        return r;
+    }
+    let near = |got: u64| (got as f64 - input as f64).abs() <= input as f64 * INPUT_TOLERANCE;
+    let problem = match (r.input_sequence_length, r.output_sequence_length) {
+        (None, _) | (_, None) => Some("no_token_counts"),
+        (_, Some(o)) if o != output || r.finish_reason.as_deref() != Some("length") => Some("truncated"),
+        (Some(i), _) if !near(i) => Some("input_length_mismatch"),
+        // A cold read must not be served from a saved prompt. A shared chat-template prefix is fine.
+        _ if r.server_cache_n.is_some_and(|n| n * 20 > input) => Some("cached_input"),
+        _ => None,
+    };
+    if let Some(p) = problem {
+        r.ok = false;
+        r.failure = Some(p.into());
+    }
+    r
+}
+
+pub fn identity(t: &Target, gpu: &str) -> Value {
+    json!({
+        "kind": "endpoint", "gpu": gpu, "engine": t.engine, "engine_version": t.version, "model": t.model,
+        "loopback": true, "temperature": TEMPERATURE, "seed": SEED, "input_tolerance": INPUT_TOLERANCE,
+    })
+}
+
+pub fn digest(id: &Value) -> String {
+    Sha256::digest(serde_json::to_vec(id).expect("identity serializes")).iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Measure the model the server is hosting. Returns the cell; request records go to `records`.
+pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quality: bool, logs: &Path, records: &mut Vec<Record>) -> Value {
+    let tag = format!("{}-{}", t.model, t.engine);
+    let id = identity(t, gpu);
+    // Ollama adds `:latest` when no tag is given; the same model is listed under one name.
+    let shown = t.model.strip_suffix(":latest").unwrap_or(&t.model);
+    let mut cell = json!({"digest": digest(&id), "identity": id, "evidence": {"verdict": VERDICT, "engine": t.engine, "engine_version": t.version}, "model": shown, "backend": t.engine});
+    let label = format!("{shown}/{}", t.engine);
+    let recorder = sensors::record(Duration::from_secs(1));
+    let recording = Instant::now();
+    let mut window: Option<(f64, f64, u64)> = None;
+    let outcome = (|| -> Result<()> {
+        let sizing = calibrate(t)?;
+        // Engine-specific facts, read once the model is loaded.
+        let facts = t.engine.starts_with("ollama").then(|| get(t.port, "/api/ps").and_then(|ps| ollama_facts(&ps, &t.model))).flatten();
+        let context = facts.as_ref().and_then(|f| f["context_tokens"].as_u64());
+        if let Some(f) = facts {
+            cell["evidence"]["placement"] = f;
+        }
+        for i in 0..2 {
+            ask(t, &text(sizing.pairs_for(512), 90 + i), 32, Instant::now()); // warm-up, never recorded
+        }
+        let origin = Instant::now();
+        let began = recording.elapsed().as_secs_f64();
+        let mut mine: Vec<Record> = Vec::new();
+        let mut salt = 100u64;
+        let mut skipped: Vec<Value> = Vec::new();
+        for rep in 1..=plan.reps {
+            let shift = (rep as usize - 1) % plan.tiers.len();
+            for &(inp, out) in plan.tiers[shift..].iter().chain(&plan.tiers[..shift]) {
+                // A size that does not fit the context the server loaded is left out, not failed.
+                if context.is_some_and(|c| inp + out + 64 > c) {
+                    if rep == 1 {
+                        eprintln!("  {tag} {inp}/{out}: skipped, the server loaded the model with a context of {} tokens", context.unwrap_or(0));
+                        skipped.push(json!({"tier": format!("{inp}/{out}"), "reason": format!("the server loaded the model with a context of {} tokens", context.unwrap_or(0))}));
+                    }
+                    continue;
+                }
+                salt += 1;
+                let mut r = judge(ask(t, &text(sizing.pairs_for(inp), salt), out, origin), inp, out);
+                r.tier = Some(format!("{inp}/{out}"));
+                r.rep = Some(rep);
+                r.cell = Some(label.clone());
+                eprintln!("  {tag} round {rep} {inp}/{out}: {}", r.output_token_throughput_per_user.filter(|_| r.ok).map_or(r.failure.clone().unwrap_or_default(), |v| format!("{v:.1} tokens/s")));
+                mine.push(r);
+            }
+        }
+        let mut single = Map::new();
+        for &(inp, out) in &plan.tiers {
+            let tier = format!("{inp}/{out}");
+            let rows: Vec<&Record> = mine.iter().filter(|r| r.tier.as_deref() == Some(&tier)).collect();
+            single.insert(tier, serde_json::to_value(metrics::aggregate(&rows))?);
+        }
+        single.retain(|_, v| v["request_count"].as_u64().unwrap_or(0) + v["error_request_count"].as_u64().unwrap_or(0) > 0);
+        cell["single"] = Value::Object(single);
+        if !skipped.is_empty() {
+            cell["skipped_tiers"] = json!(skipped);
+        }
+        // What this engine told us about itself, next to what the client timed.
+        let ok: Vec<&Record> = mine.iter().filter(|r| r.ok).collect();
+        let median = |f: fn(&Record) -> Option<f64>| metrics::summary(ok.iter().map(|r| f(r))).median;
+        cell["evidence"]["reports_cached_tokens"] = json!(ok.iter().any(|r| r.server_cache_n.is_some()));
+        cell["evidence"]["largest_cached_tokens"] = json!(ok.iter().filter_map(|r| r.server_cache_n).max());
+        cell["evidence"]["engine_generate_tokens_per_second"] = json!(median(|r| r.server_decode_tps));
+        cell["evidence"]["engine_read_tokens_per_second"] = json!(median(|r| r.server_prefill_tps));
+        window = Some((began, recording.elapsed().as_secs_f64(), mine.iter().filter(|r| r.ok).filter_map(|r| r.output_sequence_length).sum()));
+        records.extend(mine);
+
+        let mut levels = Map::new();
+        if concurrency {
+            let (inp, out) = CONCURRENCY_REQUEST;
+            let pairs = sizing.pairs_for(inp);
+            for &level in &plan.levels {
+                let rows = load::closed_loop(|i, origin| judge(ask(t, &text(pairs, 1000 + level as u64 * 100_000 + i as u64), out, origin), inp, out), level, plan.level_duration, plan.level_warmup);
+                let refs: Vec<&Record> = rows.iter().collect();
+                let agg = metrics::aggregate(&refs);
+                eprintln!("  {tag} {level} client(s): {:.1} tokens/s in total", agg.output_token_throughput.unwrap_or(0.0));
+                levels.insert(level.to_string(), json!({"status": "complete", "aggregate": agg, "interactive_good_fraction": metrics::good_fraction(&refs, &metrics::standard())}));
+                records.extend(rows.into_iter().map(|mut r| {
+                    r.tier = Some(format!("{inp}/{out}"));
+                    r.cell = Some(label.clone());
+                    r
+                }));
+            }
+        }
+        cell["concurrency"] = Value::Object(levels);
+        if with_quality {
+            let safe: String = tag.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).take(60).collect();
+            let q = quality::run_on(t.port, &quality::bank(), Some(&logs.join(format!("{safe}-quality-replies.jsonl"))), Duration::from_secs(300));
+            let o = &q["overall"];
+            eprintln!("  {tag} quality: {}/{} correct, {} wrong, {} unparseable, {} failed requests", o["correct"], o["items"], o["wrong"], o["unparseable"], o["request_failed"]);
+            cell["quality"] = q;
+        }
+        Ok(())
+    })();
+    let samples = recorder.finish();
+    cell["memory"] = sensors::extremes(&samples);
+    if let Some((from, to, tokens)) = window {
+        cell["efficiency"] = sensors::efficiency(&samples, (from, to), tokens, cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64());
+    }
+    cell["score"] = json!(crate::score::cell(&cell));
+    match outcome {
+        Ok(()) => cell["status"] = json!("complete"),
+        Err(e) => {
+            eprintln!("  not measured: {e}");
+            cell["status"] = json!("failed");
+            cell["failure"] = json!(e.downcast_ref::<engine::Fail>().map_or("untested", |f| f.kind));
+            cell["detail"] = json!(e.to_string());
+            for k in ["single", "concurrency"] {
+                if cell[k].is_null() {
+                    cell[k] = json!({});
+                }
+            }
+        }
+    }
+    cell
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    /// A stand-in for a generic server: one model, three tokens per word, rejects llama.cpp-only
+    /// fields, and answers `max_tokens` chunks.
+    fn fake() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { break };
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(s.try_clone().unwrap());
+                    let (mut first, mut length) = (String::new(), 0usize);
+                    reader.read_line(&mut first).unwrap();
+                    loop {
+                        let mut h = String::new();
+                        if reader.read_line(&mut h).unwrap() == 0 || h == "\r\n" {
+                            break;
+                        }
+                        if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                            length = v.trim().parse().unwrap();
+                        }
+                    }
+                    let mut body = vec![0u8; length];
+                    reader.read_exact(&mut body).unwrap();
+                    if first.starts_with("GET /v1/models") {
+                        let b = json!({"data": [{"id": "new-model:latest"}]}).to_string();
+                        s.write_all(format!("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).as_bytes()).unwrap();
+                        return;
+                    }
+                    if first.starts_with("GET /api/version") {
+                        let b = json!({"version": "0.9.9"}).to_string();
+                        s.write_all(format!("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).as_bytes()).unwrap();
+                        return;
+                    }
+                    if !first.starts_with("POST /v1/chat/completions") {
+                        s.write_all(b"HTTP/1.0 404 X\r\nContent-Length: 0\r\n\r\n").unwrap();
+                        return;
+                    }
+                    let req: Value = serde_json::from_slice(&body).unwrap();
+                    if req.get("ignore_eos").is_some() || req.get("id_slot").is_some() || req["model"] != "new-model:latest" {
+                        s.write_all(b"HTTP/1.0 400 X\r\nContent-Length: 0\r\n\r\n").unwrap();
+                        return;
+                    }
+                    let prompt = req["messages"][0]["content"].as_str().unwrap();
+                    let (input, n) = (prompt.split_whitespace().count() * 3 / 2 + 9, req["max_tokens"].as_u64().unwrap());
+                    s.write_all(b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\n\r\n").unwrap();
+                    for _ in 0..n {
+                        s.write_all(format!("data: {}\n\n", json!({"choices": [{"delta": {"content": "x"}}]})).as_bytes()).unwrap();
+                        s.flush().unwrap();
+                        std::thread::sleep(Duration::from_micros(300));
+                    }
+                    s.write_all(format!("data: {}\n\n", json!({"choices": [{"delta": {}, "finish_reason": "length"}]})).as_bytes()).unwrap();
+                    s.write_all(format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices": [], "usage": {"prompt_tokens": input, "completion_tokens": n}})).as_bytes()).unwrap();
+                });
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn reads_how_much_of_an_ollama_model_is_on_the_gpu() {
+        let ps = json!({"models": [{"name": "qwen4:latest", "model": "qwen4:latest", "size": 2000.0, "size_vram": 1500.0, "context_length": 8192, "details": {"quantization_level": "Q4_K_M", "parameter_size": "35B", "format": "gguf"}}]});
+        let f = ollama_facts(&ps, "qwen4").unwrap();
+        assert_eq!((f["gpu_share"].as_f64(), f["context_tokens"].as_u64(), f["quantization"].as_str()), (Some(0.75), Some(8192), Some("Q4_K_M")));
+        assert!(ollama_facts(&ps, "other").is_none());
+    }
+
+    #[test]
+    fn a_request_answered_from_a_saved_prompt_does_not_count() {
+        let base = Record { ok: true, input_sequence_length: Some(2050), output_sequence_length: Some(256), finish_reason: Some("length".into()), ..Record::default() };
+        let cold = judge(Record { server_cache_n: Some(13), ..base.clone() }, 2048, 256);
+        assert!(cold.ok);
+        let warm = judge(Record { server_cache_n: Some(1900), ..base }, 2048, 256);
+        assert_eq!((warm.ok, warm.failure.as_deref()), (false, Some("cached_input")));
+    }
+
+    #[test]
+    fn a_catalogue_entry_that_is_not_installed_is_not_offered() {
+        let entries = [json!({"id": "a", "installed": false}), json!({"id": "b", "installed": true}), json!({"id": "c"})];
+        let kept: Vec<&str> = entries.iter().filter(|m| m["installed"] != false).filter_map(|m| m["id"].as_str()).collect();
+        assert_eq!(kept, ["b", "c"]);
+    }
+
+    #[test]
+    fn only_this_machine_is_accepted() {
+        assert_eq!(parse("http://localhost:11434/v1").unwrap(), (11434, "/v1".to_string()));
+        assert_eq!(parse("http://127.0.0.1:8000").unwrap(), (8000, "/v1".to_string()));
+        assert_eq!(parse("http://[::1]:8000/api/v1/").unwrap(), (8000, "/api/v1".to_string()));
+        assert!(parse("http://192.168.1.20:8000/v1").is_err());
+        assert!(parse("https://api.example.com/v1").is_err());
+        assert!(parse("localhost:8000").is_err());
+    }
+
+    #[test]
+    fn a_generic_server_is_found_sized_and_measured() {
+        let port = fake();
+        let t = discover(&format!("http://127.0.0.1:{port}/v1"), None, None).unwrap();
+        assert_eq!((t.engine.as_str(), t.version.as_deref(), t.model.as_str(), t.profile.generic), ("ollama", Some("0.9.9"), "new-model:latest", true));
+        let plan = Plan { tiers: vec![(512, 16), (2048, 32)], reps: 3, levels: vec![2], level_duration: Duration::from_millis(300), level_warmup: Duration::from_millis(50) };
+        let mut records = Vec::new();
+        let cell = measure(&t, &plan, "Radeon Test", true, false, Path::new("/nonexistent"), &mut records);
+        assert_eq!(cell["status"], "complete", "{}", cell["detail"]);
+        assert_eq!((cell["backend"].as_str(), cell["evidence"]["verdict"].as_str()), (Some("ollama"), Some(VERDICT)));
+        let tier = &cell["single"]["2048/32"];
+        assert_eq!((tier["request_count"].as_u64(), tier["error_request_count"].as_u64()), (Some(3), Some(0)));
+        assert!(cell["concurrency"]["2"]["aggregate"]["request_count"].as_u64().unwrap() > 0);
+        assert!(records.iter().all(|r| r.cell.as_deref() == Some("new-model/ollama")));
+        // Every measured prompt starts differently, so no cached prefix can be reused.
+        let named = discover(&format!("http://127.0.0.1:{port}/v1"), Some("new-model:latest"), Some("My Engine!")).unwrap();
+        assert_eq!(named.engine, "myengine");
+        assert_ne!(text(10, 1).lines().next(), text(10, 2).lines().next());
+    }
+
+    #[test]
+    fn requests_off_target_do_not_count() {
+        let base = Record { ok: true, input_sequence_length: Some(2048), output_sequence_length: Some(256), finish_reason: Some("length".into()), ..Default::default() };
+        assert!(judge(base.clone(), 2048, 256).ok);
+        assert!(judge(Record { input_sequence_length: Some(2080), ..base.clone() }, 2048, 256).ok);
+        assert_eq!(judge(Record { input_sequence_length: Some(2100), ..base.clone() }, 2048, 256).failure.as_deref(), Some("input_length_mismatch"));
+        assert_eq!(judge(Record { finish_reason: Some("stop".into()), output_sequence_length: Some(200), ..base.clone() }, 2048, 256).failure.as_deref(), Some("truncated"));
+        assert_eq!(judge(Record { output_sequence_length: None, ..base }, 2048, 256).failure.as_deref(), Some("no_token_counts"));
+    }
+}

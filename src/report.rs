@@ -101,11 +101,41 @@ fn median(v: &Value) -> Option<f64> {
     v["median"].as_f64()
 }
 
+/// A backend label is an engine and, when known, the channel it uses to reach the hardware.
+/// The two built-in backends are llama.cpp on ROCm and on Vulkan; a server the user started is
+/// named `engine` or `engine-channel`.
+pub(crate) fn split_backend(b: &str) -> (String, Option<&'static str>) {
+    let nice = |c: &str| match c {
+        "rocm" => Some("ROCm"),
+        "vulkan" => Some("Vulkan"),
+        "cpu" => Some("CPU"),
+        "npu" => Some("NPU"),
+        _ => None,
+    };
+    if let Some(c) = nice(b) {
+        return ("llama.cpp".into(), Some(c));
+    }
+    match b.rsplit_once('-').and_then(|(e, c)| nice(c).filter(|_| !e.is_empty()).map(|c| (e, c))) {
+        Some((e, c)) => (e.to_string(), Some(c)),
+        None => (if b.is_empty() { "?".into() } else { b.to_string() }, None),
+    }
+}
+
+/// Engine and channel, for places that list results of several engines side by side.
+pub(crate) fn backend_label(b: &str) -> String {
+    match split_backend(b) {
+        (e, Some(c)) => format!("{e} · {c}"),
+        (e, None) => e,
+    }
+}
+
+/// The name inside one report. Its header already names the built-in engine, so the two
+/// built-in backends are just their channel; anything else is engine and channel.
 pub(crate) fn backend_name(b: &str) -> String {
     match b {
         "rocm" => "ROCm".into(),
         "vulkan" => "Vulkan".into(),
-        other => other.to_string(),
+        other => backend_label(other),
     }
 }
 
@@ -131,6 +161,53 @@ pub(crate) fn chart(title: &str, note: &str, unit: &str, cats: &[String], series
 
 /// Embedding entries: speed charts per model, then one table with the checks and the placement.
 /// Charts show only entries that completed, which includes passing the sanity check.
+fn image_generation(doc: &Value) -> String {
+    let entries = doc["image_generation"].as_array().cloned().unwrap_or_default();
+    if entries.is_empty() {
+        return String::new();
+    }
+    let id = &entries.iter().find(|e| e["identity"].is_object()).map(|e| e["identity"].clone()).unwrap_or(Value::Null);
+    let mut h = format!(
+        "<h2>Image generation</h2><p class=sub>{} draws one warm-up image and then {} timed ones in a single process: {}×{} pixels, {} steps, sampler {}, guidance {}. Only the seed changes between images. Times are the engine's own, for the whole image (prompt encoding, sampling and decoding). The first image also loads the weights.</p><div class=card>",
+        esc(id["engine"].as_str().unwrap_or("The engine")),
+        id["images"].as_u64().unwrap_or(0),
+        id["width"].as_u64().unwrap_or(0),
+        id["height"].as_u64().unwrap_or(0),
+        id["steps"].as_u64().unwrap_or(0),
+        esc(id["sampler"].as_str().unwrap_or("?")),
+        id["guidance"].as_f64().unwrap_or(0.0),
+    );
+    let f = |v: &Value, digits: usize| v.as_f64().map_or("–".to_string(), |x| format!("{x:.digits$}"));
+    let rows: Vec<Vec<String>> = entries
+        .iter()
+        .map(|e| {
+            let done = e["status"] == "complete";
+            vec![
+                esc(e["model_name"].as_str().or(e["model"].as_str()).unwrap_or("?")),
+                esc(&backend_name(e["backend"].as_str().unwrap_or(""))),
+                if done { "complete".to_string() } else { format!("failed: {}", esc(e["detail"].as_str().unwrap_or("?"))) },
+                f(&e["seconds_per_image"]["median"], 2),
+                f(&e["seconds_per_image"]["max"], 2),
+                f(&e["steps_per_second"]["median"], 2),
+                f(&e["images_per_minute"], 1),
+                f(&e["first_image_seconds"], 2),
+                f(&e["memory"]["vram_used_peak_gib"], 1),
+                f(&e["energy"]["mean_power_w"], 0),
+                f(&e["energy"]["joules_per_image"], 0),
+            ]
+        })
+        .collect();
+    h.push_str(&table(&["Model", "Backend", "Status", "Seconds per image", "Slowest", "Steps/s", "Images per minute", "First image, s", "Peak VRAM, GiB", "Power, W", "Joules per image"], &rows, 3));
+    h.push_str("</div><div class=grid>");
+    for e in entries.iter().filter(|e| e["status"] == "complete") {
+        if let Some(img) = e["images"].as_array().and_then(|a| a.iter().find(|i| i["warmup"] == false)) {
+            let _ = write!(h, "<div class=card><h3>{} on {}</h3><img src=\"{}\" alt=\"Image drawn on {}, seed {}\" width=256 height=256 loading=lazy><p class=sub>Seed {}. \"{}\"</p></div>", esc(e["model_name"].as_str().unwrap_or("?")), esc(&backend_name(e["backend"].as_str().unwrap_or(""))), esc(img["file"].as_str().unwrap_or("")), esc(&backend_name(e["backend"].as_str().unwrap_or(""))), img["seed"], img["seed"], esc(id["prompt"].as_str().unwrap_or("")));
+        }
+    }
+    h.push_str("</div>");
+    h
+}
+
 fn embeddings(doc: &Value) -> String {
     let entries = doc["embeddings"].as_array().cloned().unwrap_or_default();
     if entries.is_empty() {
@@ -243,6 +320,40 @@ pub fn render(doc: &Value) -> String {
     }
     h.push_str("</div>");
 
+    // One row per model and backend: the score, the ranked speed and what it cost in power.
+    let glance: Vec<Vec<String>> = cells
+        .iter()
+        .filter(|c| c["status"] == "complete")
+        .map(|c| {
+            let t = &c["single"]["2048/256"];
+            let e = &c["efficiency"];
+            let n = |v: Option<f64>| v.map_or("–".to_string(), fmt);
+            vec![
+                esc(c["model"].as_str().unwrap_or("?")),
+                esc(&backend_name(c["backend"].as_str().unwrap_or(""))),
+                crate::score::cell(c).map_or("–".into(), |v| format!("<b>{v:.0}</b>")),
+                n(median(&t["output_token_throughput_per_user"])),
+                n(median(&t["time_to_first_token"])),
+                n(c["memory"]["vram_used_peak_gib"].as_f64()),
+                n(e["mean_power_w"].as_f64()),
+                n(e["tokens_per_second_per_watt"].as_f64()),
+                n(e["joules_per_output_token"].as_f64()),
+            ]
+        })
+        .collect();
+    if !glance.is_empty() {
+        h.push_str("<h2>At a glance</h2><div class=card>");
+        h.push_str(&table(&["Model", "Backend", "Score", "Tokens/s", "First token, s", "Peak VRAM, GiB", "Power, W", "Tokens/s per watt", "Joules per token"], &glance, 2));
+        let _ = write!(
+            h,
+            "<p class=sub>Score: 100 is a Radeon 8050S running Qwen3-8B Q4 on ROCm ({} tokens/s generated, {} prompt tokens/s read, {} tokens/s with eight users); it is the geometric mean of those three speeds against that machine, over the ones measured. Compare scores of the same model. Power is what the chip reports for the whole package during the one-user test, not outlet power; joules per token counts the time spent reading prompts too.</p></div>",
+            crate::score::REFERENCE_GENERATE,
+            crate::score::REFERENCE_READ,
+            crate::score::REFERENCE_EIGHT_USERS
+        );
+    }
+
+    let before_chat = h.len();
     h.push_str("<h2>One user</h2><p class=sub>Fixed-length requests, one at a time, prompt cache off. Median of the valid repetitions. Input counts include the chat template.</p><div class=grid>");
     for m in &models {
         let mine: Vec<&Value> = cells.iter().filter(|c| c["model"] == m.as_str()).collect();
@@ -262,6 +373,46 @@ pub fn render(doc: &Value) -> String {
         h.push_str(&chart(&format!("{m}: wait for the first token"), "Seconds from sending the request. Lower is better.", "s", &tiers, &pick("time_to_first_token")));
     }
     h.push_str("</div>");
+
+    // Settings scan: one row per setting, per model and backend.
+    let scan: Vec<Vec<String>> = cells
+        .iter()
+        .filter(|c| c["sweep"]["status"] == "complete")
+        .flat_map(|c| {
+            c["sweep"]["settings"].as_array().cloned().unwrap_or_default().into_iter().map(move |s| {
+                let n = |v: &Value| v.as_f64().map_or("–".to_string(), fmt);
+                let place = if s["gpu_layers"].as_i64().unwrap_or(0) > 0 { "GPU" } else { "CPU only" };
+                vec![esc(c["model"].as_str().unwrap_or("?")), esc(&backend_name(c["backend"].as_str().unwrap_or(""))), place.to_string(), s["threads"].to_string(), s["batch"].to_string(), n(&s["read_tokens_per_second"]), n(&s["generate_tokens_per_second"])]
+            })
+        })
+        .collect();
+    if !scan.is_empty() {
+        h.push_str("<h2>Settings scan</h2><div class=card>");
+        h.push_str(&table(&["Model", "Backend", "Runs on", "Threads", "Batch", "Reading, tokens/s", "Generating, tokens/s"], &scan, 3));
+        h.push_str("<p class=sub>The engine's own benchmark, 512 tokens read and 128 generated. Every other test in this report uses 8 threads and a batch of 2,048. A CPU-only row, when there is one, is the baseline the GPU is being compared with.</p>");
+        for c in cells.iter().filter(|c| c["sweep"]["cpu_baseline"]["status"].as_str().is_some_and(|s| s != "complete")) {
+            let _ = write!(h, "<p class=sub>{} on {}: no CPU-only baseline, {}.</p>", esc(c["model"].as_str().unwrap_or("?")), esc(&backend_name(c["backend"].as_str().unwrap_or(""))), esc(c["sweep"]["cpu_baseline"]["reason"].as_str().unwrap_or("not run")));
+        }
+        h.push_str("</div>");
+    }
+
+    // How much the repetitions of the ranked request differed. Old results carry no percentiles.
+    let spread: Vec<Vec<String>> = cells
+        .iter()
+        .filter(|c| c["status"] == "complete")
+        .flat_map(|c| {
+            [("Tokens/s", "output_token_throughput_per_user"), ("First token, s", "time_to_first_token"), ("Whole request, s", "request_latency")].into_iter().filter_map(move |(label, field)| {
+                let s = &c["single"]["2048/256"][field];
+                let n = |k: &str| s[k].as_f64().map_or("–".to_string(), fmt);
+                s["p95"].is_number().then(|| vec![esc(c["model"].as_str().unwrap_or("?")), esc(&backend_name(c["backend"].as_str().unwrap_or(""))), label.to_string(), s["n"].to_string(), n("min"), n("median"), n("p90"), n("p95"), n("p99"), n("max")])
+            })
+        })
+        .collect();
+    if !spread.is_empty() {
+        h.push_str("<h2>Spread between repetitions</h2><div class=card>");
+        h.push_str(&table(&["Model", "Backend", "Measure", "Requests", "Lowest", "Median", "90th", "95th", "99th", "Highest"], &spread, 3));
+        h.push_str("<p class=sub>The 2,048 / 256 request, one user. Percentiles are by nearest rank. With fewer than 100 requests they sit at or next to the extreme value: read them as about the worst seen, not as an estimate of the tail.</p></div>");
+    }
 
     if cells.iter().any(|c| c["concurrency"].as_object().is_some_and(|o| !o.is_empty())) {
         h.push_str("<h2>Several users at once</h2><p class=sub>Each client sends its next 2,048 / 256 request as soon as the last one finishes. One server slot per client.</p><div class=grid>");
@@ -336,7 +487,13 @@ pub fn render(doc: &Value) -> String {
         h.push_str("</div>");
     }
 
+    // A run without chat models has nothing to show in the sections above.
+    if cells.is_empty() {
+        h.truncate(before_chat);
+    }
     h.push_str(&embeddings(doc));
+    h.push_str(&image_generation(doc));
+    let before_engine = h.len();
 
     h.push_str("<h2>What the engine actually did</h2><p class=sub>Read from the server log of each cell. A requested setting is not proof of an effective one.</p><div class=card>");
     let rows: Vec<Vec<String>> = cells
@@ -350,6 +507,8 @@ pub fn render(doc: &Value) -> String {
                 "<span class=\"badge g\">all layers on GPU</span>".into()
             } else if e["verdict"] == "full_offload_with_caveats" {
                 "<span class=\"badge w\">on GPU, with caveats</span>".into()
+            } else if e["verdict"] == crate::endpoint::VERDICT {
+                format!("<span class=badge>run by {}</span>", esc(&[e["engine"].as_str().unwrap_or("your server"), e["engine_version"].as_str().unwrap_or("")].join(" ")))
             } else {
                 format!("<span class=badge>{}</span>", esc(e["verdict"].as_str().unwrap_or("unknown")))
             };
@@ -371,6 +530,9 @@ pub fn render(doc: &Value) -> String {
         .collect();
     h.push_str(&table(&["Model", "Backend", "Placement", "Layers", "Model buffers", "Peak VRAM, GiB", "Least free RAM, GiB", "Disabled or on CPU", "Cell"], &rows, 99));
     h.push_str("</div>");
+    if cells.is_empty() {
+        h.truncate(before_engine);
+    }
 
     let p = &doc["probe"];
     let g = &p["gpus"][0];
@@ -486,6 +648,15 @@ fn quality_section(cells: &[Value], models: &[String]) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_backend_label_splits_into_engine_and_channel() {
+        assert_eq!(backend_label("rocm"), "llama.cpp · ROCm");
+        assert_eq!(backend_label("ollama-rocm"), "ollama · ROCm");
+        assert_eq!(backend_label("fastflowlm-npu"), "fastflowlm · NPU");
+        assert_eq!(split_backend("openai-compatible"), ("openai-compatible".to_string(), None));
+        assert_eq!((backend_name("rocm"), backend_name("ollama-rocm"), backend_label("")), ("ROCm".to_string(), "ollama · ROCm".to_string(), "?".to_string()));
+    }
 
     #[test]
     fn renders_cells_and_failures() {

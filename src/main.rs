@@ -4,6 +4,8 @@ mod arena;
 mod client;
 mod conversation;
 mod embed;
+mod image;
+mod endpoint;
 mod engine;
 mod load;
 mod metrics;
@@ -14,6 +16,7 @@ mod quality;
 mod registry;
 mod report;
 mod runtime;
+mod score;
 mod sensors;
 mod sysinfo;
 mod workloads;
@@ -97,7 +100,9 @@ struct RunArgs {
     /// soak), llamabench (the engine's own benchmark), openloop (requests arriving at fixed
     /// rates), conversation (one growing chat with the prefix cache). The standard preset runs
     /// the first three; the others run only when named: embed (embedding models, see
-    /// --embed-models) and quality (150 graded questions, to compare answers across backends)
+    /// --embed-models), quality (150 graded questions, to compare answers across backends) and
+    /// sweep (the engine's benchmark at several thread counts and batch sizes, and on the CPU alone),
+    /// image (image generation with stable-diffusion.cpp, see --image-only)
     #[arg(long, value_delimiter = ',')]
     tests: Vec<String>,
     /// Embedding model ids for `--tests embed`, comma separated. Default: every embedding model
@@ -106,12 +111,42 @@ struct RunArgs {
     /// With `--tests embed`: skip the chat models and measure embeddings only
     #[arg(long)]
     embed_only: bool,
+    /// With `--tests image`: skip the chat models and measure image generation only
+    #[arg(long)]
+    image_only: bool,
     /// Largest input for the context test, in tokens
     #[arg(long, default_value_t = 32768)]
     max_context: u64,
     /// Output folder. Default: a new folder under ~/radeon-bench/runs
     #[arg(long)]
     out: Option<PathBuf>,
+    /// For `--tests openloop`: how requests are spaced. poisson (random gaps, the default),
+    /// constant (evenly spaced) or ramp (climbs from nothing to twice the rate)
+    #[arg(long, value_parser = openloop::Arrival::parse, default_value = "poisson")]
+    arrival: openloop::Arrival,
+    /// For `--tests openloop`: replay your own arrival times instead of the rate ladder. A text
+    /// file with one number of seconds per line
+    #[arg(long, value_name = "FILE")]
+    trace: Option<PathBuf>,
+    /// What counts as fast enough, in seconds: first token, gap between tokens, whole request.
+    /// Default 3,0.08,25
+    #[arg(long, value_parser = metrics::parse_slo, value_name = "A,B,C")]
+    standard: Option<metrics::Slo>,
+    /// Measure a server you already started instead of the built-in engine: any model on any
+    /// engine that speaks the OpenAI protocol on this machine, for example
+    /// http://localhost:11434/v1 (Ollama), :1234/v1 (LM Studio) or :8000/v1 (vLLM)
+    #[arg(long, value_name = "URL")]
+    endpoint: Option<String>,
+    /// With --endpoint: the model to ask for. Needed when the server lists more than one
+    #[arg(long, value_name = "NAME")]
+    endpoint_model: Option<String>,
+    /// With --endpoint: the engine name to show, when the tool cannot tell which engine it is
+    #[arg(long, value_name = "NAME")]
+    endpoint_name: Option<String>,
+    /// With --endpoint: how that server reaches the hardware, when you know it: rocm, vulkan,
+    /// cpu or npu. It is added to the backend name, e.g. ollama-rocm
+    #[arg(long, value_parser = ["rocm", "vulkan", "cpu", "npu"])]
+    endpoint_channel: Option<String>,
 }
 
 struct Plan {
@@ -207,6 +242,8 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
     let id = registry::identity(gpu, backend, model_id, &base)?;
     let mut cell = json!({"digest": registry::digest(&id), "identity": id});
     let recorder = sensors::record(Duration::from_secs(1));
+    let recording = Instant::now();
+    let mut window: Option<(f64, f64, u64)> = None;
     let outcome = (|| -> Result<()> {
         let (server, proof) = start(ctx, &tag, &base)?;
         cell["startup_seconds"] = json!(server.startup_seconds);
@@ -221,6 +258,7 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
         sizes.dedup();
         let prompts: Vec<(u64, String)> = sizes.iter().map(|&s| Ok((s, exact_prompt(port, s, overhead, 0)?))).collect::<Result<_>>()?;
         let origin = Instant::now();
+        let began = recording.elapsed().as_secs_f64();
         let mut mine: Vec<Record> = Vec::new();
         for rep in 1..=plan.reps {
             let shift = (rep as usize - 1) % plan.tiers.len();
@@ -241,6 +279,7 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
             single.insert(tier, serde_json::to_value(metrics::aggregate(&rows))?);
         }
         cell["single"] = Value::Object(single);
+        window = Some((began, recording.elapsed().as_secs_f64(), mine.iter().filter(|r| r.ok).filter_map(|r| r.output_sequence_length).sum()));
         records.extend(mine);
         drop(server);
 
@@ -263,7 +302,7 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
                         let agg = metrics::aggregate(&refs);
                         eprintln!("  {tag} {level} client(s): {:.1} tokens/s in total", agg.output_token_throughput.unwrap_or(0.0));
                         entry["aggregate"] = serde_json::to_value(&agg)?;
-                        entry["interactive_good_fraction"] = json!(metrics::good_fraction(&refs, &metrics::INTERACTIVE));
+                        entry["interactive_good_fraction"] = json!(metrics::good_fraction(&refs, &metrics::standard()));
                         records.extend(rows.into_iter().map(|mut r| {
                             r.tier = Some(format!("{inp}/{out}"));
                             r
@@ -285,7 +324,12 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
         cell["concurrency"] = Value::Object(levels);
         Ok(())
     })();
-    cell["memory"] = sensors::extremes(&recorder.finish());
+    let samples = recorder.finish();
+    cell["memory"] = sensors::extremes(&samples);
+    if let Some((from, to, tokens)) = window {
+        cell["efficiency"] = sensors::efficiency(&samples, (from, to), tokens, cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64());
+    }
+    cell["score"] = json!(score::cell(&cell));
     match outcome {
         Ok(()) => cell["status"] = json!("complete"),
         Err(e) => {
@@ -332,19 +376,84 @@ fn default_models(probe: &Value, search: &[PathBuf]) -> Vec<String> {
     out
 }
 
+/// Write the result, the request records and the report of a finished run.
+fn finish(out: &Path, doc: &Value, records: &[Record]) -> Result<()> {
+    let mut f = fs::File::create(out.join("requests.jsonl"))?;
+    for r in records {
+        writeln!(f, "{}", serde_json::to_string(r)?)?;
+    }
+    fs::write(out.join("result.json"), serde_json::to_string_pretty(doc)?)?;
+    fs::write(out.join("report.html"), report::render(doc))?;
+    eprintln!("\nReport: {}", out.join("report.html").display());
+    Ok(())
+}
+
+/// Measure a server the user started. One cell: the model it hosts, on the engine it is.
+fn run_endpoint(a: &RunArgs, url: &str, probe: Value, gpu: String) -> Result<()> {
+    if !a.models.is_empty() || a.embed_only || a.image_only {
+        bail!("--endpoint measures the model the server is hosting; pick it with --endpoint-model, not --models");
+    }
+    let mut target = endpoint::discover(url, a.endpoint_model.as_deref(), a.endpoint_name.as_deref())?;
+    if let Some(c) = a.endpoint_channel.as_deref().filter(|c| !target.engine.ends_with(&format!("-{c}"))) {
+        target.engine = format!("{}-{c}", target.engine);
+    }
+    client::set_profile(target.profile.clone());
+    let unsupported: Vec<&String> = a.tests.iter().filter(|t| t.as_str() != "quality").collect();
+    if !unsupported.is_empty() {
+        eprintln!("With --endpoint these tests are not run yet: {}", unsupported.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
+    }
+    let run_id = format!("{}-{:04x}", utc_now().replace([':', '-'], ""), std::process::id() & 0xffff);
+    let out = a.out.clone().unwrap_or_else(|| engine::home().join("runs").join(&run_id));
+    fs::create_dir_all(out.join("logs"))?;
+    eprintln!("{gpu}\nModel: {} on {}{}\nOutput: {}", target.model, target.engine, target.version.as_ref().map(|v| format!(" {v}")).unwrap_or_default(), out.display());
+    let _locks = engine::exclusive(&a.lock)?;
+    let mut records: Vec<Record> = Vec::new();
+    let before = records.len();
+    let mut cell = endpoint::measure(&target, &a.preset.plan(), &gpu, !a.no_concurrency, a.tests.iter().any(|t| t == "quality"), &out.join("logs"), &mut records);
+    cell["request_records"] = json!([before, records.len()]);
+    let doc = json!({
+        "schema": "radeon-bench/result/1",
+        "run_id": run_id,
+        "tool_version": env!("CARGO_PKG_VERSION"),
+        "preset": a.preset.name(),
+        "started_utc": utc_now(),
+        "engine_tag": registry::engine().source_tag,
+        "gpu_label": gpu,
+        "cells": [cell],
+        "energy": {"status": "untested", "reason": "no outlet power meter"},
+        "probe": probe,
+    });
+    finish(&out, &doc, &records)
+}
+
 fn run(a: RunArgs) -> Result<()> {
     let probe = sysinfo::probe();
     if probe["gpus"].as_array().map_or(true, |g| g.is_empty()) {
         bail!("no AMD GPU found under /sys/class/drm; this tool runs on Linux with the amdgpu driver");
     }
     let gpu = sysinfo::gpu_label(&probe);
+    if let Some(slo) = a.standard {
+        metrics::set_standard(slo);
+    }
+    let trace = match &a.trace {
+        Some(path) => Some(openloop::read_trace(&fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?).map_err(anyhow::Error::msg)?),
+        None => None,
+    };
+    openloop::set_options(openloop::Options { arrival: a.arrival, trace });
+    if let Some(url) = a.endpoint.clone() {
+        return run_endpoint(&a, &url, probe, gpu);
+    }
     let plan = a.preset.plan();
     let embed_wanted = a.tests.iter().any(|t| t == "embed");
     if a.embed_only && !embed_wanted {
         bail!("--embed-only needs --tests embed");
     }
     let embed_models = if embed_wanted { embed::resolve_models(&a.embed_models)? } else { Vec::new() };
-    let models = if a.embed_only {
+    let image_wanted = a.tests.iter().any(|t| t == "image");
+    if a.image_only && !image_wanted {
+        bail!("--image-only needs --tests image");
+    }
+    let models = if a.embed_only || a.image_only {
         Vec::new()
     } else if a.models.is_empty() {
         default_models(&probe, &a.search)
@@ -395,6 +504,9 @@ fn run(a: RunArgs) -> Result<()> {
                     if wanted("llamabench") {
                         extra("llamabench", workloads::llamabench(&ctx, &tag_of(model_id, backend)));
                     }
+                    if a.tests.iter().any(|t| t == "sweep") {
+                        extra("sweep", workloads::sweep(&ctx, &tag_of(model_id, backend)));
+                    }
                     if wanted("context") {
                         extra("context", workloads::context(&ctx, &tag_of(model_id, backend), a.max_context, &mut records));
                     }
@@ -425,6 +537,10 @@ fn run(a: RunArgs) -> Result<()> {
             cell["model"] = json!(model_id);
             cell["model_info"] = quant::describe(model_id);
             cell["backend"] = json!(backend);
+            // Every request of this cell carries its label, the later tests included.
+            for r in &mut records[before..] {
+                r.cell.get_or_insert_with(|| format!("{model_id}/{backend}"));
+            }
             cell["request_records"] = json!([before, records.len()]);
             cells.push(cell);
         }
@@ -432,6 +548,12 @@ fn run(a: RunArgs) -> Result<()> {
     let embeddings = if embed_wanted {
         let plan = if a.preset == Preset::Quick { embed::Plan::quick() } else { embed::Plan::standard() };
         embed::run(&embed::Block { models: &embed_models, backends: &a.backends, search: &a.search, rocm_runtime: a.rocm_runtime.as_deref(), offline: a.offline, gpu: &gpu, logs: &out.join("logs"), plan })
+    } else {
+        Vec::new()
+    };
+    let images = if image_wanted {
+        let plan = if a.preset == Preset::Quick { image::Plan::quick() } else { image::Plan::standard() };
+        image::run(&image::Block { backends: &a.backends, search: &a.search, rocm_runtime: a.rocm_runtime.as_deref(), offline: a.offline, gpu: &gpu, out: &out, plan })
     } else {
         Vec::new()
     };
@@ -451,14 +573,10 @@ fn run(a: RunArgs) -> Result<()> {
         doc["embedding_backend_agreement"] = embed::agreement(&embeddings);
         doc["embeddings"] = json!(embeddings);
     }
-    let mut f = fs::File::create(out.join("requests.jsonl"))?;
-    for r in &records {
-        writeln!(f, "{}", serde_json::to_string(r)?)?;
+    if image_wanted {
+        doc["image_generation"] = json!(images);
     }
-    fs::write(out.join("result.json"), serde_json::to_string_pretty(&doc)?)?;
-    fs::write(out.join("report.html"), report::render(&doc))?;
-    eprintln!("\nReport: {}", out.join("report.html").display());
-    Ok(())
+    finish(&out, &doc, &records)
 }
 
 fn main() -> Result<()> {

@@ -109,6 +109,74 @@ pub fn sustained(ctx: &Ctx, tag: &str, duration: Duration) -> Result<Value> {
     }))
 }
 
+/// Turn llama-bench rows into one entry per setting: threads, batch, layers on the GPU, and the
+/// reading and generating speeds measured with it.
+pub fn sweep_rows(rows: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for row in rows {
+        let key = json!({"threads": row["n_threads"], "batch": row["n_batch"], "gpu_layers": row["n_gpu_layers"]});
+        let field = match (row["n_prompt"].as_u64().unwrap_or(0), row["n_gen"].as_u64().unwrap_or(0)) {
+            (p, 0) if p > 0 => "read_tokens_per_second",
+            (0, n) if n > 0 => "generate_tokens_per_second",
+            _ => continue,
+        };
+        let at = match out.iter().position(|e| e["threads"] == key["threads"] && e["batch"] == key["batch"] && e["gpu_layers"] == key["gpu_layers"]) {
+            Some(i) => i,
+            None => {
+                out.push(key);
+                out.len() - 1
+            }
+        };
+        out[at][field] = row["avg_ts"].clone();
+    }
+    out
+}
+
+/// Settings scan with llama.cpp's own benchmark: the same model at several thread counts and
+/// batch sizes on the GPU, and once on the CPU alone as a baseline. The default settings are
+/// what every other test uses; this shows what moving them would change on this machine.
+pub fn sweep(ctx: &Ctx, tag: &str) -> Result<Value> {
+    let bench = ctx.exe.with_file_name("llama-bench");
+    if !bench.is_file() {
+        return fail("unsupported", "the engine release has no llama-bench");
+    }
+    let cores = std::thread::available_parallelism().map_or(8, |n| n.get());
+    let threads: Vec<String> = [4usize, 8, 12, 16].iter().filter(|t| **t <= cores).map(|t| t.to_string()).collect();
+    let mut settings: Vec<Value> = Vec::new();
+    let mut cpu_baseline = json!({"status": "complete"});
+    // On the CPU alone the weights sit in system memory. A model larger than what is free there
+    // cannot run that way, so the baseline is skipped instead of crashing the engine.
+    let weights_bytes: u64 = {
+        let first = ctx.weights.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let stem = first.split("-00001-of-").next().unwrap_or("").to_string();
+        let parts: u64 = ctx.weights.parent().into_iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).filter(|e| first.contains("-00001-of-") && e.file_name().to_string_lossy().starts_with(&stem)).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
+        if parts > 0 { parts } else { std::fs::metadata(ctx.weights).map(|m| m.len()).unwrap_or(0) }
+    };
+    let free_bytes: u64 = std::fs::read_to_string("/proc/meminfo").ok().and_then(|t| t.lines().find(|l| l.starts_with("MemAvailable:")).and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())).map_or(u64::MAX, |kb| kb * 1024);
+    let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+    let thread_list = threads.join(",");
+    let eight = THREADS.to_string();
+    for (label, extra) in [("gpu", vec!["-dev", ctx.device, "-ngl", "999", "-t", &thread_list, "-b", "512,2048", "-p", "512", "-n", "128", "-r", "3"]), ("cpu", vec!["-ngl", "0", "-t", &eight, "-b", "2048", "-p", "512", "-n", "64", "-r", "2"])] {
+        if label == "cpu" && weights_bytes as f64 > free_bytes as f64 * 0.8 {
+            cpu_baseline = json!({"status": "skipped", "reason": format!("the weights are {:.1} GiB and {:.1} GiB of system memory is free", gib(weights_bytes), gib(free_bytes))});
+            continue;
+        }
+        let run = Command::new(&bench).env_clear().envs(ctx.env.iter().cloned()).current_dir(bench.parent().unwrap_or(std::path::Path::new("/"))).arg("-m").arg(ctx.weights).args(["-fa", "1", "-o", "json"]).args(&extra).output()?;
+        let stdout = String::from_utf8_lossy(&run.stdout).to_string();
+        std::fs::write(ctx.logs.join(format!("{tag}-sweep-{label}.log")), format!("{stdout}\n{}", String::from_utf8_lossy(&run.stderr)))?;
+        let rows = run.status.success().then(|| stdout.find('[').and_then(|start| serde_json::Deserializer::from_str(&stdout[start..]).into_iter::<Vec<Value>>().next()?.ok())).flatten();
+        match (label, rows) {
+            (_, Some(rows)) => settings.extend(sweep_rows(&rows)),
+            // The scan on the GPU is the test; without it there is nothing to report.
+            ("gpu", None) => return fail("unsupported", format!("llama-bench exited with {}", run.status)),
+            (_, None) => cpu_baseline = json!({"status": "failed", "reason": format!("llama-bench exited with {}", run.status)}),
+        }
+    }
+    let best = settings.iter().filter(|s| s["gpu_layers"].as_i64().unwrap_or(0) > 0).filter_map(|s| Some((s["generate_tokens_per_second"].as_f64()?, s))).max_by(|a, b| a.0.total_cmp(&b.0)).map(|b| b.1.clone());
+    eprintln!("  {tag} settings scan: {} settings, fastest generation with {} threads and batch {}", settings.len(), best.as_ref().map_or(Value::Null, |b| b["threads"].clone()), best.as_ref().map_or(Value::Null, |b| b["batch"].clone()));
+    Ok(json!({"status": "complete", "default": {"threads": THREADS, "batch": ServerParams::default().batch}, "settings": settings, "fastest_generation": best, "cpu_baseline": cpu_baseline}))
+}
+
 /// llama.cpp's own benchmark: no HTTP, no chat template. Prefill at 512 and 4,096 tokens,
 /// generation of 128 tokens at depth 0 and 4,096, five repetitions each.
 pub fn llamabench(ctx: &Ctx, tag: &str) -> Result<Value> {
@@ -151,4 +219,23 @@ pub fn llamabench(ctx: &Ctx, tag: &str) -> Result<Value> {
     }
     eprintln!("  {tag} llama-bench: {}", out.iter().map(|(k, v)| format!("{k} {:.1}", v["tokens_per_second"].as_f64().unwrap_or(0.0))).collect::<Vec<_>>().join(", "));
     Ok(json!({"status": "complete", "repetitions": 5, "results": out}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweep_rows_pair_reading_and_generating_per_setting() {
+        let rows = vec![
+            json!({"n_threads": 8, "n_batch": 2048, "n_gpu_layers": 999, "n_prompt": 512, "n_gen": 0, "avg_ts": 1200.0}),
+            json!({"n_threads": 8, "n_batch": 2048, "n_gpu_layers": 999, "n_prompt": 0, "n_gen": 128, "avg_ts": 44.0}),
+            json!({"n_threads": 4, "n_batch": 2048, "n_gpu_layers": 999, "n_prompt": 0, "n_gen": 128, "avg_ts": 43.0}),
+            json!({"n_threads": 8, "n_batch": 2048, "n_gpu_layers": 0, "n_prompt": 512, "n_gen": 0, "avg_ts": 60.0}),
+        ];
+        let out = sweep_rows(&rows);
+        assert_eq!(out.len(), 3);
+        assert_eq!((out[0]["read_tokens_per_second"].as_f64(), out[0]["generate_tokens_per_second"].as_f64()), (Some(1200.0), Some(44.0)));
+        assert!(out[1]["read_tokens_per_second"].is_null() && out[2]["gpu_layers"] == 0);
+    }
 }

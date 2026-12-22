@@ -951,7 +951,7 @@ mod tests {
                 assert_eq!((row["status"].as_str(), row["request_count"].as_u64(), row["error_request_count"].as_u64()), (Some("complete"), Some([3, 2, 1][index]), Some(0)), "{row}");
                 assert!(row["input_tokens_per_second"].as_f64().unwrap() > 0.0 && row["texts_per_second"].as_f64().unwrap() > 0.0);
                 assert!(row["tokens_per_text"].as_f64().unwrap() <= target as f64 + 1.0, "{row}");
-                assert!(row["request_latency"]["median"].as_f64().unwrap() > 0.0 && row["request_latency"]["p95"].is_null());
+                assert!(row["request_latency"]["median"].as_f64().unwrap() > 0.0 && row["request_latency"]["tail_samples_short"] == true);
             }
         }
         // Timed texts carry the prefix and a serial number, and no text is ever sent twice.

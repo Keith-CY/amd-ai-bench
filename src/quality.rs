@@ -249,14 +249,14 @@ pub fn payload(bank: &Bank, item: &Item) -> Result<Value> {
         p["tool_choice"] = json!(TOOL_CHOICE);
         p["parallel_tool_calls"] = json!(false);
     }
-    Ok(p)
+    Ok(crate::client::adapt(&crate::client::profile(), p))
 }
 
 /// One request. The error is the named reason recorded for the question.
 fn send(port: u16, body: &Value, timeout: Duration) -> std::result::Result<Value, &'static str> {
     let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout(timeout).build();
     let begin = Instant::now();
-    let response = match agent.post(&format!("http://127.0.0.1:{port}/v1/chat/completions")).send_json(body) {
+    let response = match agent.post(&crate::client::chat_url(port, &crate::client::profile())).send_json(body) {
         Ok(r) => r,
         Err(ureq::Error::Status(..)) => return Err("http_error"),
         Err(_) if begin.elapsed() >= timeout => return Err("request_timeout"),

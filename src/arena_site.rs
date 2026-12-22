@@ -36,13 +36,8 @@ fn st<'a>(r: &'a Value, k: &str) -> &'a str {
     r[k].as_str().unwrap_or("")
 }
 
-fn backend_name(b: &str) -> &str {
-    match b {
-        "rocm" => "ROCm",
-        "vulkan" => "Vulkan",
-        "" => "?",
-        other => other,
-    }
+fn backend_name(b: &str) -> String {
+    crate::report::backend_label(b)
 }
 
 /// The colour class of a backend. Anything unknown is drawn in neutral ink, never in a new hue.
@@ -50,6 +45,7 @@ fn backend_class(b: &str) -> &'static str {
     match b {
         "rocm" => "rocm",
         "vulkan" => "vulkan",
+        // Another engine on the same channel is a different thing to compare: neutral ink.
         _ => "other",
     }
 }
@@ -73,6 +69,13 @@ fn placement(r: &Value) -> String {
     match r["placement"].as_str() {
         Some("full_offload") => "<span class=\"badge g\">all on GPU</span>".to_string(),
         Some("full_offload_with_caveats") => "<span class=\"badge w\">with caveats</span>".to_string(),
+        // A server the user started: the engine is named in the backend column, nothing to add.
+        // The engine's own word, where it gives one.
+        Some(crate::endpoint::VERDICT) => match r["gpu_share"].as_f64() {
+            Some(x) if x >= 0.999 => "<span class=badge>engine says all on GPU</span>".to_string(),
+            Some(x) => format!("<span class=\"badge w\">engine says {:.0}% on GPU</span>", x * 100.0),
+            None => "–".to_string(),
+        },
         other => format!("<span class=badge>{}</span>", esc(other.unwrap_or("unknown"))),
     }
 }
@@ -137,7 +140,7 @@ fn legend(backends: &[&str]) -> String {
     }
     let mut s = String::from("<div class=legend>");
     for b in backends {
-        let _ = write!(s, "<span><i class=\"{}\"></i>{}</span>", backend_class(b), esc(backend_name(b)));
+        let _ = write!(s, "<span><i class=\"{}\"></i>{}</span>", backend_class(b), esc(&backend_name(b)));
     }
     s + "</div>"
 }
@@ -158,7 +161,7 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
     let mut h = head("Radeon Arena", CSP_SCRIPT, "index.html");
     let _ = write!(
         h,
-        "<p class=sub>Local AI speed on AMD Radeon and Ryzen AI systems, measured with radeon-bench on llama.cpp {}. {accepted} run{} · ranked on one user sending 2,048 tokens and receiving 256.</p><p class=sub>Results are self-reported unless marked verified. Every row links to its full report, including what the engine actually placed on the GPU.</p>",
+        "<p class=sub>Local AI speed on AMD Radeon and Ryzen AI systems, measured with radeon-bench. The built-in engine is llama.cpp {}; other engines are measured as the user runs them. {accepted} run{} · ranked on one user sending 2,048 tokens and receiving 256.</p><p class=sub>Results are self-reported unless marked verified. Every row links to its full report, including what the engine actually placed on the GPU.</p>",
         esc(&registry::engine().source_tag),
         if accepted == 1 { "" } else { "s" }
     );
@@ -171,7 +174,11 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
     for m in by_model.keys() {
         let _ = write!(h, "<option value=\"{0}\">{0}</option>", esc(m));
     }
-    h.push_str("</select></label><label>Backend<select name=backend><option value=\"\">ROCm and Vulkan</option><option value=rocm>ROCm</option><option value=vulkan>Vulkan</option></select></label><label>GPU<select name=gpu><option value=\"\">All GPUs</option>");
+    h.push_str("</select></label><label>Engine · channel<select name=backend><option value=\"\">All</option>");
+    for b in backends_of(&rows.iter().collect::<Vec<_>>()) {
+        let _ = write!(h, "<option value=\"{}\">{}</option>", esc(&b), esc(&backend_name(&b)));
+    }
+    h.push_str("</select></label><label>GPU<select name=gpu><option value=\"\">All GPUs</option>");
     for g in &gpus {
         let _ = write!(h, "<option value=\"{0}\">{0}</option>", esc(g));
     }
@@ -190,13 +197,13 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
         for r in list.iter().take(CHART_ROWS) {
             let (gpu, system, backend) = (st(r, "gpu"), st(r, "system"), st(r, "backend"));
             let value = r["tokens_per_second"].as_f64();
-            let sub = [system, backend_name(backend)].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(" · ");
+            let sub = [system.to_string(), backend_name(backend)].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
             let title = format!("{gpu}, {sub}: {} tokens/s", value.map_or("–".into(), fmt));
             h.push_str(&bar_row(&Bar { key: gpu.into(), sub, class: backend_class(backend), value, title }, max));
         }
         let _ = write!(h, "</div><p class=\"sub more\"{}>Top {CHART_ROWS} of {}. The table lists all.</p></div>", if list.len() > CHART_ROWS { "" } else { " hidden" }, list.len());
 
-        h.push_str("<div class=card><div class=wrap><table class=board><thead><tr><th class=js>Compare</th><th>#</th><th>GPU</th><th>System</th><th>Backend</th><th class=n>Tokens/s</th><th class=n>First token, s</th><th class=n>Peak total tokens/s</th><th>Placement</th><th>Date</th><th>Report</th></tr></thead><tbody>");
+        h.push_str("<div class=card><div class=wrap><table class=board><thead><tr><th class=js>Compare</th><th>#</th><th>GPU</th><th>System</th><th>Engine · channel</th><th class=n>Tokens/s</th><th class=n>Score</th><th class=n>First token, s</th><th class=n>Peak total tokens/s</th><th>Placement</th><th>Date</th><th>Report</th></tr></thead><tbody>");
         for (i, r) in list.iter().enumerate() {
             let s = |k: &str| esc(st(r, k));
             let f = |k: &str| r[k].as_f64().map(|v| v.to_string()).unwrap_or_default();
@@ -213,19 +220,20 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
                 date = s("date"),
                 ver = if r["verified"] == true { 1 } else { 0 },
                 model = esc(model),
-                bname = esc(backend_name(st(r, "backend"))),
+                bname = esc(&backend_name(st(r, "backend"))),
             );
             let _ = write!(
                 h,
-                "<td class=rk>{}</td><td>{}{}</td><td><a href=\"machines.html#{}\">{}</a><br><span class=sub>{}</span></td><td>{}</td><td class=n><b>{}</b></td><td class=n>{}</td><td class=n>{}</td><td>{}</td><td>{}</td><td><a href=\"{}\">open</a></td></tr>",
+                "<td class=rk>{}</td><td>{}{}</td><td><a href=\"machines.html#{}\">{}</a><br><span class=sub>{}</span></td><td>{}</td><td class=n><b>{}</b></td><td class=n>{}</td><td class=n>{}</td><td class=n>{}</td><td>{}</td><td>{}</td><td><a href=\"{}\">open</a></td></tr>",
                 i + 1,
                 s("gpu"),
                 marks(r),
                 s("machine"),
                 if st(r, "system").is_empty() { "this machine".into() } else { s("system") },
                 s("kernel"),
-                esc(backend_name(st(r, "backend"))),
+                esc(&backend_name(st(r, "backend"))),
                 num(&r["tokens_per_second"]),
+                r["score"].as_f64().map_or("–".to_string(), |v| format!("{v:.0}")),
                 num(&r["first_token_seconds"]),
                 peak(r),
                 placement(r),
@@ -239,7 +247,7 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
         h.push_str("<p class=sub>No results yet.</p>");
     }
     if !failed.is_empty() {
-        h.push_str("<h2>Could not run</h2><p class=sub>Combinations that were tried and failed. They are part of the record.</p><div class=card><div class=wrap><table><tr><th>GPU</th><th>Model</th><th>Backend</th><th>Reason</th><th>Date</th><th>Report</th></tr>");
+        h.push_str("<h2>Could not run</h2><p class=sub>Combinations that were tried and failed. They are part of the record.</p><div class=card><div class=wrap><table><tr><th>GPU</th><th>Model</th><th>Engine · channel</th><th>Reason</th><th>Date</th><th>Report</th></tr>");
         for r in failed {
             let s = |k: &str| esc(st(r, k));
             let _ = write!(h, "<tr><td>{}</td><td>{}</td><td>{}</td><td><span class=\"badge c\">{}</span></td><td>{}</td><td><a href=\"{}\">open</a></td></tr>", s("gpu"), s("model"), s("backend"), s("failure"), s("date"), s("page"));
@@ -308,7 +316,7 @@ pub fn machines(rows: &[Value], failed: &[Value]) -> String {
                 }
                 h.push_str("</div>");
             }
-            h.push_str("</div></div><div class=card><div class=wrap><table class=board><tr><th>Model</th><th>Backend</th><th class=n>Tokens/s</th><th class=n>First token, s</th><th class=n>Peak total tokens/s</th><th>Placement</th><th>Kernel</th><th>Date</th><th>Report</th></tr>");
+            h.push_str("</div></div><div class=card><div class=wrap><table class=board><tr><th>Model</th><th>Engine · channel</th><th class=n>Tokens/s</th><th class=n>First token, s</th><th class=n>Peak total tokens/s</th><th>Placement</th><th>Kernel</th><th>Date</th><th>Report</th></tr>");
             let mut listed = ok.clone();
             listed.sort_by(|a, b| st(a, "model").cmp(st(b, "model")).then(b["tokens_per_second"].as_f64().unwrap_or(0.0).total_cmp(&a["tokens_per_second"].as_f64().unwrap_or(0.0))));
             for r in listed {
@@ -317,7 +325,7 @@ pub fn machines(rows: &[Value], failed: &[Value]) -> String {
                     h,
                     "<tr><td>{}</td><td>{}{}</td><td class=n><b>{}</b></td><td class=n>{}</td><td class=n>{}</td><td>{}</td><td>{}</td><td>{}</td><td><a href=\"{}\">open</a></td></tr>",
                     s("model"),
-                    esc(backend_name(st(r, "backend"))),
+                    esc(&backend_name(st(r, "backend"))),
                     marks(r),
                     num(&r["tokens_per_second"]),
                     num(&r["first_token_seconds"]),
@@ -337,10 +345,10 @@ pub fn machines(rows: &[Value], failed: &[Value]) -> String {
             h.push_str("</table></div></div>");
         }
         if !bad.is_empty() {
-            h.push_str("<div class=card><h3>Could not run</h3><div class=wrap><table><tr><th>Model</th><th>Backend</th><th>Reason</th><th>Date</th><th>Report</th></tr>");
+            h.push_str("<div class=card><h3>Could not run</h3><div class=wrap><table><tr><th>Model</th><th>Engine · channel</th><th>Reason</th><th>Date</th><th>Report</th></tr>");
             for r in bad.iter() {
                 let s = |k: &str| esc(st(r, k));
-                let _ = write!(h, "<tr><td>{}</td><td>{}</td><td><span class=\"badge c\">{}</span></td><td>{}</td><td><a href=\"{}\">open</a></td></tr>", s("model"), esc(backend_name(st(r, "backend"))), s("failure"), s("date"), s("page"));
+                let _ = write!(h, "<tr><td>{}</td><td>{}</td><td><span class=\"badge c\">{}</span></td><td>{}</td><td><a href=\"{}\">open</a></td></tr>", s("model"), esc(&backend_name(st(r, "backend"))), s("failure"), s("date"), s("page"));
             }
             h.push_str("</table></div></div>");
         }
@@ -405,7 +413,7 @@ function q(e,s){return Array.prototype.slice.call(e.querySelectorAll(s))}
 function el(t,c,x){var e=d.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 function clear(e){while(e.firstChild)e.removeChild(e.firstChild)}
 function fmt(v){return v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2)}
-function bname(b){return b==='rocm'?'ROCm':b==='vulkan'?'Vulkan':(b||'?')}
+function bname(b){var N={rocm:'ROCm',vulkan:'Vulkan',cpu:'CPU',npu:'NPU'};if(N[b]&&b!=='cpu'&&b!=='npu')return 'llama.cpp · '+N[b];var i=(b||'').lastIndexOf('-'),c=i>0?N[b.slice(i+1)]:null;return c?b.slice(0,i)+' · '+c:(b||'?')}
 function bcls(b){return b==='rocm'?'rocm':b==='vulkan'?'vulkan':'other'}
 function barRow(key,sub,cls,v,max,title){
 var r=el('div','br'),k=el('span','bk'),t=el('span','bt');r.title=title;k.appendChild(el('b',null,key));
@@ -482,7 +490,7 @@ d.documentElement.classList.add('js');
 var byId=Object.create(null),models=[],sel=[],L=['A','B','C','D'];
 rows.forEach(function(r){if(typeof r.id==='string'){byId[r.id]=r;if(models.indexOf(r.model)<0)models.push(r.model)}});
 models.sort();
-var FACTS=[['backend','Backend'],['date','Date'],['status','Status'],['system','System'],['bios','BIOS'],['os','OS'],['kernel','Kernel'],['cpu','CPU'],['power','CPU power policy'],['memory','Memory split'],['mesa','Mesa'],['linux_firmware','linux-firmware'],['gpu_driver','GPU driver and VBIOS'],['engine','Engine'],['preset','Preset'],['placement','Placement'],['layers','Layers on GPU'],['model_buffers','Model buffers'],['peak_vram','Peak VRAM'],['least_free_ram','Least free RAM'],['caveats','Disabled or on CPU'],['digest','Cell digest']];
+var FACTS=[['backend','Backend'],['score','Score'],['efficiency','Efficiency'],['date','Date'],['status','Status'],['system','System'],['bios','BIOS'],['os','OS'],['kernel','Kernel'],['cpu','CPU'],['power','CPU power policy'],['memory','Memory split'],['mesa','Mesa'],['linux_firmware','linux-firmware'],['gpu_driver','GPU driver and VBIOS'],['engine','Engine'],['preset','Preset'],['placement','Placement'],['layers','Layers on GPU'],['model_buffers','Model buffers'],['peak_vram','Peak VRAM'],['least_free_ram','Least free RAM'],['caveats','Disabled or on CPU'],['digest','Cell digest']];
 function name(r){return[r.gpu,r.system,bname(r.backend),r.date].filter(Boolean).join(' · ')}
 function fact(r,k){
 if(k==='backend')return bname(r.backend);if(k==='date')return r.date||'–';if(k==='status')return (r.verified?'verified':r.reproducible?'reproducible':'self-reported')+(r.review?' · needs review':'');

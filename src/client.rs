@@ -9,7 +9,59 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+/// How requests are shaped for the server being measured. The default is the llama.cpp server
+/// this tool starts itself. `generic` drops the fields only llama.cpp understands, for a server
+/// the user started (Ollama, LM Studio, vLLM and others).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Profile {
+    /// Path in front of `/chat/completions`, `/v1` for nearly every server.
+    pub prefix: String,
+    /// Model name to send. Servers that host several models need it.
+    pub model: Option<String>,
+    pub generic: bool,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Profile { prefix: "/v1".into(), model: None, generic: false }
+    }
+}
+
+static PROFILE: OnceLock<Profile> = OnceLock::new();
+
+/// Set once, before any request, when the run measures a server it did not start.
+pub fn set_profile(p: Profile) {
+    let _ = PROFILE.set(p);
+}
+
+pub fn profile() -> Profile {
+    PROFILE.get().cloned().unwrap_or_default()
+}
+
+/// Fields only the llama.cpp server understands. Some servers reject unknown fields.
+const LLAMA_ONLY: [&str; 4] = ["cache_prompt", "ignore_eos", "chat_template_kwargs", "id_slot"];
+
+/// Shape a request body for a profile: add the model name, drop what the server would not know.
+pub fn adapt(p: &Profile, mut body: Value) -> Value {
+    if let Some(m) = &p.model {
+        body["model"] = json!(m);
+    }
+    if p.generic {
+        if let Some(o) = body.as_object_mut() {
+            for k in LLAMA_ONLY {
+                o.remove(k);
+            }
+        }
+    }
+    body
+}
+
+pub fn chat_url(port: u16, p: &Profile) -> String {
+    format!("http://127.0.0.1:{port}{}/chat/completions", p.prefix)
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Record {
@@ -68,7 +120,7 @@ pub fn conversation_payload(messages: &[Value], max_tokens: u32, slot: Option<u3
     if let Some(s) = slot {
         p["id_slot"] = json!(s);
     }
-    p
+    adapt(&profile(), p)
 }
 
 pub fn post_json(port: u16, path: &str, body: &Value, timeout: Duration) -> anyhow::Result<Value> {
@@ -85,9 +137,13 @@ pub fn stream_chat(port: u16, payload: &Value, timeout: Duration, origin: Instan
 /// Like `stream_chat`, and also hands back the reply text so a conversation can continue.
 /// The text stays in memory; it is never written to a result file.
 pub fn stream_chat_text(port: u16, payload: &Value, timeout: Duration, origin: Instant) -> (Record, String) {
+    stream_text_at(&chat_url(port, &profile()), payload, timeout, origin)
+}
+
+/// The same, against an explicit chat-completions address.
+pub fn stream_text_at(url: &str, payload: &Value, timeout: Duration, origin: Instant) -> (Record, String) {
     let mut r = Record::default();
     let mut text = String::new();
-    let url = format!("http://127.0.0.1:{port}/v1/chat/completions");
     let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout_read(timeout).build();
     let start = Instant::now();
     r.start = Some(start.duration_since(origin).as_secs_f64());
@@ -96,7 +152,7 @@ pub fn stream_chat_text(port: u16, payload: &Value, timeout: Duration, origin: I
     let mut first_output: Option<f64> = None;
     let mut hasher = Sha256::new();
     let mut any_text = false;
-    let response = match agent.post(&url).send_json(payload) {
+    let response = match agent.post(url).send_json(payload) {
         Ok(resp) => resp,
         Err(ureq::Error::Status(code, _)) => {
             r.http_status = Some(code);
@@ -141,6 +197,18 @@ pub fn stream_chat_text(port: u16, payload: &Value, timeout: Duration, origin: I
         if let Some(u) = event.get("usage").filter(|u| u.is_object()) {
             r.input_sequence_length = u["prompt_tokens"].as_u64();
             r.output_sequence_length = u["completion_tokens"].as_u64();
+            // Engines other than llama.cpp put their own view in the usage block: the cached
+            // count is the OpenAI field, the two speeds are FastFlowLM's.
+            if let Some(n) = u["prompt_tokens_details"]["cached_tokens"].as_u64() {
+                r.server_cache_n = Some(n);
+                r.server_prompt_n = r.input_sequence_length.map(|i| i.saturating_sub(n));
+            }
+            if let Some(v) = u["prefill_speed_tps"].as_f64() {
+                r.server_prefill_tps = Some(v);
+            }
+            if let Some(v) = u["decoding_speed_tps"].as_f64() {
+                r.server_decode_tps = Some(v);
+            }
         }
         if let Some(t) = event.get("timings").filter(|t| t.is_object()) {
             // Engine-side view, kept only as a cross-check of the client-side numbers.

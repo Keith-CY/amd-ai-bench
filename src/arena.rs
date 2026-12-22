@@ -98,12 +98,31 @@ pub fn validate(doc: &Value) -> Result<()> {
     let cells = doc["cells"].as_array().filter(|c| !c.is_empty()).context("no cells")?;
     for c in cells {
         let name = format!("{} on {}", c["model"].as_str().unwrap_or("?"), c["backend"].as_str().unwrap_or("?"));
-        if registry::model(c["model"].as_str().unwrap_or(""))?.is_embedding() {
+        // A cell measured on a server the user started: any model on any engine. It is ranked
+        // like the others. What is checked is what can be: it ran on this machine, the engine and
+        // model are named, and the ranked request is the same one.
+        let external = c["identity"]["kind"] == "endpoint";
+        if external {
+            let named = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty() && s.len() <= 120);
+            if !named(&c["model"]) || !named(&c["backend"]) || c["identity"]["loopback"] != true {
+                bail!("{name}: a result from your own server must name its model and engine and be measured on this machine");
+            }
+            if registry::engine().builds.contains_key(c["backend"].as_str().unwrap_or("")) {
+                bail!("{name}: that engine name is taken by the built-in backends");
+            }
+        } else if registry::model(c["model"].as_str().unwrap_or(""))?.is_embedding() {
             bail!("{name}: an embedding model cannot be a chat cell");
         }
         if c["status"] == "failed" {
             if c["failure"].as_str().map_or(true, str::is_empty) {
                 bail!("{name}: a failed cell must say why");
+            }
+            continue;
+        }
+        if external {
+            let tier = &c["single"][RANKED_TIER];
+            if !hex(&c["digest"], 16) || tier["request_count"].as_u64().unwrap_or(0) < MIN_REQUESTS || tier["output_token_throughput_per_user"]["median"].as_f64().map_or(true, |v| !(v > 0.0 && v < 100_000.0)) {
+                bail!("{name}: needs at least {MIN_REQUESTS} valid {RANKED_TIER} requests");
             }
             continue;
         }
@@ -161,15 +180,17 @@ fn facts(doc: &Value, c: &Value) -> Value {
         "mesa": s(&sw["mesa_package"]),
         "linux_firmware": s(&sw["linux_firmware_package"]),
         "gpu_driver": join(&[s(&g["driver"]), s(&g["pci_device"]).map(|x| format!("PCI {x}")), s(&g["vbios_version"]).map(|x| format!("VBIOS {x}"))]),
-        "engine": s(&doc["engine_tag"]).map(|t| format!("llama.cpp {t}")),
+        "engine": if c["identity"]["kind"] == "endpoint" { join(&[s(&c["identity"]["engine"]), s(&c["identity"]["engine_version"])]).map(|t| t.replace(" · ", " ")) } else { s(&doc["engine_tag"]).map(|t| format!("llama.cpp {t}")) },
         "preset": s(&doc["preset"]),
-        "placement": s(&e["verdict"]).map(|v| v.replace('_', " ")),
+        "placement": s(&e["verdict"]).filter(|v| v != crate::endpoint::VERDICT).map(|v| v.replace('_', " ")),
         "layers": match (e["layers_on_gpu"].as_u64(), e["layers_total"].as_u64()) { (Some(a), Some(b)) => Some(format!("{a}/{b}")), _ => None },
         "model_buffers": e["model_buffer_mib"].as_object().map(|o| o.iter().map(|(k, v)| format!("{k} {:.1} GiB", v.as_f64().unwrap_or(0.0) / 1024.0)).collect::<Vec<_>>().join(" · ")).filter(|t| !t.is_empty()),
         "peak_vram": c["memory"]["vram_used_peak_gib"].as_f64().map(|v| format!("{v:.1} GiB")),
         "least_free_ram": c["memory"]["mem_available_min_gib"].as_f64().map(|v| format!("{v:.1} GiB")),
         "caveats": Some(caveats.join(" · ")).filter(|t| !t.is_empty()),
         "digest": s(&c["digest"]),
+        "score": crate::score::cell(c).map(|v| format!("{v:.0}")),
+        "efficiency": match (c["efficiency"]["tokens_per_second_per_watt"].as_f64(), c["efficiency"]["mean_power_w"].as_f64()) { (Some(e), Some(w)) => Some(format!("{e:.2} tokens/s per watt at {w:.0} W package power")), _ => None },
     })
 }
 
@@ -264,7 +285,12 @@ pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
             row["first_token_seconds"] = t["time_to_first_token"]["median"].clone();
             row["samples"] = t["request_count"].clone();
             row["placement"] = c["evidence"]["verdict"].clone();
+            row["gpu_share"] = c["evidence"]["placement"]["gpu_share"].clone();
             row["digest"] = c["digest"].clone();
+            // Computed here, so results from before the score existed get one by the same rule.
+            row["score"] = json!(crate::score::cell(c));
+            row["tokens_per_second_per_watt"] = c["efficiency"]["tokens_per_second_per_watt"].clone();
+            row["mean_power_w"] = c["efficiency"]["mean_power_w"].clone();
             let best = c["concurrency"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((v["aggregate"]["output_token_throughput"].as_f64()?, k.clone()))).max_by(|a, b| a.0.total_cmp(&b.0));
             row["peak_total_tokens_per_second"] = json!(best.as_ref().map(|b| b.0));
             row["peak_total_clients"] = json!(best.map(|b| b.1));
@@ -320,6 +346,40 @@ mod tests {
         silent["cells"][1]["failure"] = json!("");
         assert!(validate(&silent).is_err());
         assert!(validate(&sample(f64::NAN)).is_err());
+    }
+
+    #[test]
+    fn a_result_from_the_users_own_server_is_ranked() {
+        let mut own = sample(40.0);
+        own["cells"] = json!([{
+            "model": "brand-new-model:latest", "backend": "ollama", "status": "complete", "digest": "0123456789abcdef",
+            "identity": {"kind": "endpoint", "engine": "ollama", "engine_version": "0.9.9", "model": "brand-new-model:latest", "loopback": true},
+            "evidence": {"verdict": crate::endpoint::VERDICT, "engine": "ollama"},
+            "single": {"2048/256": {"request_count": 3, "output_token_throughput_per_user": {"median": 55.0}, "time_to_first_token": {"median": 1.1}}}, "concurrency": {}
+        }]);
+        assert!(validate(&own).is_ok(), "{:?}", validate(&own));
+        let mut remote = own.clone();
+        remote["cells"][0]["identity"]["loopback"] = json!(false);
+        assert!(validate(&remote).is_err());
+        let mut posing = own.clone();
+        posing["cells"][0]["backend"] = json!("rocm");
+        assert!(validate(&posing).is_err());
+        let mut few = own.clone();
+        few["cells"][0]["single"]["2048/256"]["request_count"] = json!(1);
+        assert!(validate(&few).is_err());
+
+        let dir = std::env::temp_dir().join(format!("rb-arena-own-{}", std::process::id()));
+        let (input, output) = (dir.join("in"), dir.join("out"));
+        fs::create_dir_all(&input).unwrap();
+        fs::write(input.join(file_name(&own)), own.to_string()).unwrap();
+        let (accepted, rejected) = build(&input, &output).unwrap();
+        assert_eq!((accepted, rejected.len()), (1, 0), "{rejected:?}");
+        let index = fs::read_to_string(output.join("index.html")).unwrap();
+        assert!(index.contains("brand-new-model:latest") && index.contains("55.0"));
+        assert!(!index.to_lowercase().contains("unverified") && !index.contains("external_engine"));
+        let data = fs::read_to_string(output.join("data.json")).unwrap();
+        assert!(data.contains("ollama 0.9.9"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -98,6 +98,35 @@ impl Recorder {
     }
 }
 
+/// Mean of one counter over the samples taken between `from` and `to` seconds of the recording.
+pub fn mean_between(rows: &[Value], key: &str, from: f64, to: f64) -> Option<f64> {
+    let v: Vec<f64> = rows.iter().filter(|r| r["t"].as_f64().is_some_and(|t| t >= from && t <= to)).filter_map(|r| r[key].as_f64()).collect();
+    (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+}
+
+/// Energy use of the one-user test, from the power the chip itself reports.
+///
+/// On an AMD APU the amdgpu reading is the whole package (CPU and GPU), sampled once a second.
+/// It is not outlet power: the screen, memory, storage and power-supply losses are not in it.
+/// `output_tokens` and `tokens_per_second` come from the requests sent inside the window.
+pub fn efficiency(rows: &[Value], window: (f64, f64), output_tokens: u64, tokens_per_second: Option<f64>) -> Value {
+    let Some(watts) = mean_between(rows, "soc_power_uw", window.0, window.1).map(|uw| uw / 1e6).filter(|w| *w > 0.0) else {
+        return json!({"status": "untested", "reason": "this machine exposes no package power reading"});
+    };
+    let seconds = window.1 - window.0;
+    let round = |v: f64, k: f64| (v * k).round() / k;
+    json!({
+        "status": "complete",
+        "basis": "package power reported by the chip during the one-user test, sampled once a second; not outlet power",
+        "mean_power_w": round(watts, 10.0),
+        "seconds": round(seconds, 10.0),
+        "output_tokens": output_tokens,
+        "energy_wh": round(watts * seconds / 3600.0, 1000.0),
+        "joules_per_output_token": (output_tokens > 0).then(|| round(watts * seconds / output_tokens as f64, 100.0)),
+        "tokens_per_second_per_watt": tokens_per_second.map(|t| round(t / watts, 1000.0)),
+    })
+}
+
 /// Extremes over a recording. Sampled, so short spikes can be missed.
 pub fn extremes(rows: &[Value]) -> Value {
     let pick = |key: &str, max: bool| {
@@ -115,4 +144,18 @@ pub fn extremes(rows: &[Value]) -> Value {
         "gpu_temp_peak_c": pick("gpu_temp_mc", true).map(|v| v / 1000.0),
         "cpu_temp_peak_c": pick("cpu_temp_mc", true).map(|v| v / 1000.0),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn efficiency_uses_only_the_window_and_says_when_power_is_missing() {
+        let rows: Vec<Value> = (0..10).map(|t| json!({"t": t as f64, "soc_power_uw": if (2..=6).contains(&t) { 80_000_000 } else { 10_000_000 }})).collect();
+        assert_eq!(mean_between(&rows, "soc_power_uw", 2.0, 6.0), Some(80_000_000.0));
+        let e = efficiency(&rows, (2.0, 6.0), 160, Some(40.0));
+        assert_eq!((e["mean_power_w"].as_f64(), e["joules_per_output_token"].as_f64(), e["tokens_per_second_per_watt"].as_f64()), (Some(80.0), Some(2.0), Some(0.5)));
+        assert_eq!(efficiency(&[json!({"t": 1.0})], (0.0, 5.0), 10, Some(1.0))["status"], "untested");
+    }
 }

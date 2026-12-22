@@ -54,6 +54,86 @@ pub fn poisson_arrivals(rate: f64, duration: f64, seed: u64) -> Vec<f64> {
     }
 }
 
+/// How requests are spaced in time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Arrival {
+    /// Random gaps with a steady average, as independent users produce. The default.
+    Poisson,
+    /// Evenly spaced, as a scheduled job produces.
+    Constant,
+    /// Starts from nothing and climbs steadily to twice the named rate, so the average is the
+    /// named rate and the point where the machine falls behind shows inside one window.
+    Ramp,
+}
+
+impl Arrival {
+    pub fn name(self) -> &'static str {
+        match self {
+            Arrival::Poisson => "poisson",
+            Arrival::Constant => "constant",
+            Arrival::Ramp => "ramp",
+        }
+    }
+    pub fn parse(s: &str) -> Result<Arrival, String> {
+        match s {
+            "poisson" => Ok(Arrival::Poisson),
+            "constant" => Ok(Arrival::Constant),
+            "ramp" => Ok(Arrival::Ramp),
+            other => Err(format!("{other}: choose poisson, constant or ramp")),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub arrival: Arrival,
+    /// Arrival offsets in seconds read from the user's file. Replaces the rate ladder.
+    pub trace: Option<Vec<f64>>,
+}
+
+static OPTIONS: std::sync::OnceLock<Options> = std::sync::OnceLock::new();
+
+pub fn set_options(o: Options) {
+    let _ = OPTIONS.set(o);
+}
+
+pub fn options() -> Options {
+    OPTIONS.get().cloned().unwrap_or(Options { arrival: Arrival::Poisson, trace: None })
+}
+
+/// Read arrival offsets, one number of seconds per line; blank lines and `#` comments are skipped.
+pub fn read_trace(text: &str) -> Result<Vec<f64>, String> {
+    let mut v: Vec<f64> = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let t: f64 = line.split([',', ' ', '\t']).next().unwrap_or("").parse().map_err(|_| format!("{line}: not a number of seconds"))?;
+        if !(t >= 0.0 && t.is_finite()) {
+            return Err(format!("{line}: an arrival time cannot be negative"));
+        }
+        v.push(t);
+    }
+    if v.len() < 2 {
+        return Err("a trace needs at least two arrival times".into());
+    }
+    v.sort_by(f64::total_cmp);
+    if v[v.len() - 1] > 3600.0 || v.len() > 5000 {
+        return Err("a trace may run for at most an hour and hold at most 5,000 requests".into());
+    }
+    Ok(v)
+}
+
+/// Arrival offsets for a pattern with an average of `rate` per second over `duration`.
+pub fn arrivals(kind: Arrival, rate: f64, duration: f64, seed: u64) -> Vec<f64> {
+    if !(rate > 0.0 && duration > 0.0 && rate.is_finite() && duration.is_finite()) {
+        return Vec::new();
+    }
+    match kind {
+        Arrival::Poisson => poisson_arrivals(rate, duration, seed),
+        Arrival::Constant => (0..).map(|k| (k as f64 + 0.5) / rate).take_while(|t| *t < duration).collect(),
+        // Rate 2·rate·t/duration: the k-th arrival is where its integral reaches k + 0.5.
+        Arrival::Ramp => (0..).map(|k| ((k as f64 + 0.5) * duration / rate).sqrt()).take_while(|t| *t < duration).collect(),
+    }
+}
+
 /// Send one request per arrival offset, each on its own thread at its due time, then wait up
 /// to `drain` for the stragglers. A request still running after that is recorded as a
 /// `request_timeout`, never dropped. `send` receives the index and the instant times count from.
@@ -120,7 +200,7 @@ pub fn base_rate(cell: &Value) -> Option<(f64, &'static str)> {
 fn summarise(rows: &[Record], multiplier: f64, rate: f64, seconds: f64, seed: u64) -> Value {
     let refs: Vec<&Record> = rows.iter().collect();
     let agg = metrics::aggregate(&refs);
-    let good = refs.iter().filter(|r| metrics::meets(r, &metrics::INTERACTIVE)).count();
+    let good = refs.iter().filter(|r| metrics::meets(r, &metrics::standard())).count();
     let series = backlog(rows, seconds, BACKLOG_SLICES);
     let thirds = backlog(rows, seconds, 3);
     let lag = rows.iter().filter_map(|r| Some(r.start? - r.scheduled?)).fold(None, |m: Option<f64>, x| Some(m.map_or(x, |y| y.max(x))));
@@ -135,7 +215,7 @@ fn summarise(rows: &[Record], multiplier: f64, rate: f64, seconds: f64, seed: u6
         "failed": agg.error_request_count,
         "failures": agg.failures,
         "unfinished_at_drain": rows.iter().filter(|r| r.end.is_none()).count(),
-        "interactive_good_fraction": metrics::good_fraction(&refs, &metrics::INTERACTIVE),
+        "interactive_good_fraction": metrics::good_fraction(&refs, &metrics::standard()),
         "good_requests_per_second": good as f64 / seconds,
         "send_lag_max_seconds": lag,
         "backlog": {"slice_seconds": seconds / BACKLOG_SLICES as f64, "mean_in_flight": series},
@@ -164,26 +244,34 @@ pub fn openloop(ctx: &Ctx, tag: &str, cell: &Value, service_times: f64, records:
     let mut rates = Map::new();
     let mut live: Option<(engine::Server, Arc<String>)> = None;
     let mut measured = 0;
-    for (i, multiplier) in MULTIPLIERS.iter().enumerate() {
-        let rate = base * multiplier;
+    let opts = options();
+    // A trace is one fixed schedule; otherwise each multiple of the measured rate gets its own.
+    let ladder: Vec<(String, f64, f64, f64, Vec<f64>)> = match &opts.trace {
+        Some(t) => {
+            let span = t[t.len() - 1] + 1.0;
+            vec![("trace".to_string(), t.len() as f64 / span / base, t.len() as f64 / span, span, t.clone())]
+        }
+        None => MULTIPLIERS.iter().enumerate().map(|(i, m)| (key(*m), *m, base * m, seconds, arrivals(opts.arrival, base * m, seconds, SEED + i as u64))).collect(),
+    };
+    for (i, (name, multiplier, rate, seconds, arrivals)) in ladder.iter().enumerate() {
+        let (rate, seconds) = (*rate, *seconds);
         let seed = SEED + i as u64;
-        let arrivals = poisson_arrivals(rate, seconds, seed);
         let run = (|| -> Result<Vec<Record>> {
             if live.is_none() {
-                let (server, _) = start(ctx, &format!("{tag}-openloop-{}", key(*multiplier)), &params)?;
+                let (server, _) = start(ctx, &format!("{tag}-openloop-{name}"), &params)?;
                 let prompt = exact_prompt(server.port, inp, template_overhead(server.port)?, 0)?;
                 live = Some((server, Arc::new(prompt)));
             }
             let (server, prompt) = live.as_ref().expect("server started");
             let (port, prompt) = (server.port, Arc::clone(prompt));
-            Ok(open_loop(move |_, origin| client::judge(ask(port, &prompt, out, None, origin), inp, out), &arrivals, drain))
+            Ok(open_loop(move |_, origin| client::judge(ask(port, &prompt, out, None, origin), inp, out), arrivals, drain))
         })();
         match run {
             Ok(rows) => {
                 let entry = summarise(&rows, *multiplier, rate, seconds, seed);
                 eprintln!(
                     "  {tag} open loop {}: {} of {} completed, {:.0}% within the interactive standard, backlog {:.1} → {:.1}",
-                    key(*multiplier),
+                    name,
                     entry["completed"],
                     rows.len(),
                     entry["interactive_good_fraction"].as_f64().unwrap_or(0.0) * 100.0,
@@ -196,10 +284,10 @@ pub fn openloop(ctx: &Ctx, tag: &str, cell: &Value, service_times: f64, records:
                     live = None;
                 }
                 records.extend(rows.into_iter().map(|mut r| {
-                    r.tier = Some(format!("openloop-{}-{inp}/{out}", key(*multiplier)));
+                    r.tier = Some(format!("openloop-{name}-{inp}/{out}"));
                     r
                 }));
-                rates.insert(key(*multiplier), entry);
+                rates.insert(name.clone(), entry);
                 measured += 1;
             }
             Err(e) => {
@@ -208,7 +296,7 @@ pub fn openloop(ctx: &Ctx, tag: &str, cell: &Value, service_times: f64, records:
                 if measured == 0 {
                     return Err(e);
                 }
-                rates.insert(key(*multiplier), json!({"status": "failed", "failure": kind, "detail": e.to_string(), "multiplier": multiplier, "requests_per_second": rate}));
+                rates.insert(name.clone(), json!({"status": "failed", "failure": kind, "detail": e.to_string(), "multiplier": multiplier, "requests_per_second": rate}));
                 break;
             }
         }
@@ -221,7 +309,8 @@ pub fn openloop(ctx: &Ctx, tag: &str, cell: &Value, service_times: f64, records:
         "base_from": basis,
         "seconds_per_rate": seconds,
         "drain_seconds": drain.as_secs_f64(),
-        "standard": metrics::INTERACTIVE,
+        "standard": metrics::standard(),
+        "arrival": options().arrival.name(),
         "rates": rates,
     }))
 }
@@ -310,6 +399,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_pattern_averages_the_named_rate() {
+        for kind in [Arrival::Poisson, Arrival::Constant, Arrival::Ramp] {
+            let v = arrivals(kind, 2.0, 500.0, 7);
+            assert!((v.len() as f64 - 1000.0).abs() < 100.0, "{kind:?} gave {}", v.len());
+            assert!(v.windows(2).all(|w| w[1] >= w[0]) && v.iter().all(|t| (0.0..500.0).contains(t)));
+            assert_eq!(Arrival::parse(kind.name()), Ok(kind));
+        }
+        let even = arrivals(Arrival::Constant, 2.0, 10.0, 0);
+        assert!(even.windows(2).all(|w| (w[1] - w[0] - 0.5).abs() < 1e-9));
+        // A ramp puts about a quarter of its requests in the first half.
+        let ramp = arrivals(Arrival::Ramp, 2.0, 500.0, 0);
+        let early = ramp.iter().filter(|t| **t < 250.0).count() as f64 / ramp.len() as f64;
+        assert!((early - 0.25).abs() < 0.02, "{early}");
+        assert!(arrivals(Arrival::Ramp, 0.0, 10.0, 0).is_empty() && Arrival::parse("burst").is_err());
+    }
+
+    #[test]
+    fn a_trace_is_sorted_and_bounded() {
+        assert_eq!(read_trace("# my log\n3.5\n0\n\n1.25, extra\n").unwrap(), vec![0.0, 1.25, 3.5]);
+        assert!(read_trace("1\n").is_err() && read_trace("1\nx\n").is_err() && read_trace("-1\n2\n").is_err() && read_trace("0\n4000\n").is_err());
+    }
+
+    #[test]
     fn arrivals_are_seeded_and_poisson() {
         let a = poisson_arrivals(5.0, 400.0, 8050);
         assert_eq!(a, poisson_arrivals(5.0, 400.0, 8050));
@@ -376,7 +488,7 @@ mod tests {
         assert_eq!(s["interactive_good_fraction"].as_f64(), Some(0.5));
         assert_eq!(s["backlog"]["mean_in_flight"].as_array().unwrap().len(), BACKLOG_SLICES);
         assert_eq!(s["backlog_growing"], true);
-        assert!(s["aggregate"]["request_latency"]["p95"].is_null(), "ten samples give no percentile");
+        assert!(s["aggregate"]["request_latency"]["tail_samples_short"] == true, "ten samples are marked as few");
         let calm: Vec<Record> = (0..12).map(|i| record(i as f64 * 5.0, Some(2.0))).collect();
         assert_eq!(summarise(&calm, 0.25, 0.2, 60.0, 7)["backlog_growing"], false);
     }

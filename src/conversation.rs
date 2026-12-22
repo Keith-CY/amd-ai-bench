@@ -276,7 +276,7 @@ mod tests {
         assert_eq!(turns.len(), 3);
         assert_eq!((turns[2]["context_tokens"].as_f64(), turns[2]["prefilled_tokens"].as_f64(), turns[2]["reused_tokens"].as_f64()), (Some(500.0), Some(200.0), Some(300.0)));
         assert_eq!((turns[0]["reused_tokens"].as_f64(), turns[0]["completed"].as_u64()), (Some(0.0), Some(2)));
-        assert!(turns[1]["time_to_first_token"]["median"].is_number() && turns[1]["time_to_first_token"]["p95"].is_null());
+        assert!(turns[1]["time_to_first_token"]["median"].is_number() && turns[1]["time_to_first_token"]["tail_samples_short"] == true);
     }
 
     #[test]
