@@ -4,16 +4,24 @@
 //! its data as JSON in a non-executing script block with `<`, `>` and `&` written as \u escapes.
 //! The scripts build DOM nodes with `textContent`; they never parse data as HTML.
 //!
-//! Charts follow the report: a backend keeps its colour wherever it appears, labels use text ink,
-//! bars are thin with a rounded data end, every chart has a table next to it.
+//! One accent colour. A channel (ROCm, Vulkan, NPU, CPU) is told apart by the shape of its mark,
+//! never by hue, and its name is always written next to the mark. Every page reads without
+//! scripts; they add filtering, sorting and the compare view.
 
 use crate::{registry, report};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-/// How many rows the chart of a board shows. The table lists all of them.
-const CHART_ROWS: usize = 10;
+/// Files the pages load, written next to them. Both fonts are under the SIL Open Font License.
+pub const FILES: &[(&str, &[u8])] = &[
+    ("fonts/sora.woff2", include_bytes!("../data/fonts/sora.woff2")),
+    ("fonts/martian-mono.woff2", include_bytes!("../data/fonts/martian-mono.woff2")),
+    ("fonts/LICENSE.txt", include_bytes!("../data/fonts/LICENSE.txt")),
+];
+
+/// How many results the scale at the top of the board draws. The list below has all of them.
+const DIAL_MARKS: usize = 240;
 
 pub fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
@@ -24,10 +32,6 @@ pub fn script_json(v: &Value) -> String {
     v.to_string().replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
 }
 
-fn num(v: &Value) -> String {
-    v.as_f64().map_or("–".into(), |x| if x >= 100.0 { format!("{x:.0}") } else { format!("{x:.1}") })
-}
-
 fn fmt(v: f64) -> String {
     if v >= 100.0 { format!("{v:.0}") } else if v >= 10.0 { format!("{v:.1}") } else { format!("{v:.2}") }
 }
@@ -36,17 +40,30 @@ fn st<'a>(r: &'a Value, k: &str) -> &'a str {
     r[k].as_str().unwrap_or("")
 }
 
-fn backend_name(b: &str) -> String {
-    crate::report::backend_label(b)
+fn tps(r: &Value) -> Option<f64> {
+    r["tokens_per_second"].as_f64()
 }
 
-/// The colour class of a backend. Anything unknown is drawn in neutral ink, never in a new hue.
-fn backend_class(b: &str) -> &'static str {
-    match b {
-        "rocm" => "rocm",
-        "vulkan" => "vulkan",
-        // Another engine on the same channel is a different thing to compare: neutral ink.
-        _ => "other",
+fn by_speed(a: &&Value, b: &&Value) -> std::cmp::Ordering {
+    tps(b).unwrap_or(0.0).total_cmp(&tps(a).unwrap_or(0.0))
+}
+
+fn plural(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
+fn backend_name(b: &str) -> String {
+    report::backend_label(b)
+}
+
+/// The mark of a channel. A backend is an engine and a channel; the channel is its last part.
+fn glyph(b: &str) -> &'static str {
+    match b.rsplit('-').next().unwrap_or(b) {
+        "rocm" => "<svg class=gl viewBox=\"0 0 10 10\" aria-hidden=true><circle cx=5 cy=5 r=4 /></svg>",
+        "vulkan" => "<svg class=gl viewBox=\"0 0 10 10\" aria-hidden=true><path d=\"M5 .5 9.5 5 5 9.5.5 5z\"/></svg>",
+        "npu" => "<svg class=gl viewBox=\"0 0 10 10\" aria-hidden=true><path class=h d=\"M5 1.2 9.3 8.8H.7z\"/></svg>",
+        "cpu" => "<svg class=gl viewBox=\"0 0 10 10\" aria-hidden=true><rect class=h x=1.5 y=1.5 width=7 height=7 /></svg>",
+        _ => "<svg class=gl viewBox=\"0 0 10 10\" aria-hidden=true><circle class=h cx=5 cy=5 r=3.5 /></svg>",
     }
 }
 
@@ -55,218 +72,298 @@ fn backend_class(b: &str) -> &'static str {
 fn marks(r: &Value) -> String {
     let mut s = String::new();
     if r["verified"] == true {
-        s.push_str(" <span class=\"badge g\">verified</span>");
+        s.push_str("<span class=\"badge g\">verified</span>");
     } else if r["reproducible"] == true {
-        s.push_str(" <span class=\"badge g\">reproducible</span>");
+        s.push_str("<span class=\"badge g\">reproducible</span>");
     }
     if r["review"] == true {
-        s.push_str(" <span class=\"badge w\">needs review</span>");
+        s.push_str("<span class=\"badge w\">needs review</span>");
     }
     s
 }
 
 fn placement(r: &Value) -> String {
     match r["placement"].as_str() {
-        Some("full_offload") => "<span class=\"badge g\">all on GPU</span>".to_string(),
+        Some("full_offload") => "<span class=badge>all on GPU</span>".to_string(),
         Some("full_offload_with_caveats") => "<span class=\"badge w\">with caveats</span>".to_string(),
-        // A server the user started: the engine is named in the backend column, nothing to add.
-        // The engine's own word, where it gives one.
+        // A server the user started: the engine's own word, where it gives one.
         Some(crate::endpoint::VERDICT) => match r["gpu_share"].as_f64() {
             Some(x) if x >= 0.999 => "<span class=badge>engine says all on GPU</span>".to_string(),
             Some(x) => format!("<span class=\"badge w\">engine says {:.0}% on GPU</span>", x * 100.0),
-            None => "–".to_string(),
+            None => String::new(),
         },
         other => format!("<span class=badge>{}</span>", esc(other.unwrap_or("unknown"))),
     }
 }
 
-fn peak(r: &Value) -> String {
-    match (r["peak_total_tokens_per_second"].as_f64(), r["peak_total_clients"].as_str()) {
-        (Some(v), Some(k)) => format!("{} <span class=sub>at {}</span>", num(&json!(v)), esc(k)),
-        _ => "–".into(),
-    }
-}
-
-const CSP_STATIC: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
-const CSP_SCRIPT: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+const CSP_STATIC: &str = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'";
+const CSP_SCRIPT: &str = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+/// A report page carries its own styles and loads nothing.
+const CSP_REPORT: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 
 fn head(title: &str, csp: &str, current: &str) -> String {
     let mut h = format!(
-        "<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\"><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>{}</title><style>{}{CSS}</style><main>",
+        "<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\"><meta name=viewport content=\"width=device-width,initial-scale=1\"><meta name=color-scheme content=dark><title>{}</title><style>{CSS}</style><nav class=nav aria-label=\"Site\"><a class=brand href=\"index.html\">AMD AI Arena</a>",
         esc(&if current == "index.html" { title.to_string() } else { format!("{title} · AMD AI Arena") }),
-        report::CSS
     );
-    let _ = write!(h, "<h1>{}</h1>", esc(title));
-    h.push_str("<nav class=nav aria-label=\"Site\">");
-    for (href, name) in [("index.html", "Leaderboard"), ("machines.html", "Machines"), ("compare.html", "Compare"), ("index.html#add", "Add your result")] {
-        let _ = write!(h, "<a href=\"{href}\"{}>{name}</a>", if href == current { " aria-current=page" } else { "" });
+    for (href, name, class) in [("index.html", "Board", ""), ("machines.html", "Machines", ""), ("compare.html", "Compare", ""), ("index.html#add", "Add a result", " class=cta")] {
+        let _ = write!(h, "<a href=\"{href}\"{class}{}>{name}</a>", if href == current { " aria-current=page" } else { "" });
     }
-    h + "</nav>"
+    h + "</nav><main>"
 }
 
 /// A report page as published on the site: no scripts can run on it, and it links back.
 pub fn report_page(html: &str) -> String {
-    html.replacen("<meta charset=utf-8>", &format!("<meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP_STATIC}\">"), 1)
+    html.replacen("<meta charset=utf-8>", &format!("<meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP_REPORT}\">"), 1)
         .replacen("<main>", "<main><p class=sub><a href=\"../index.html\">AMD AI Arena</a> · full report of one run</p>", 1)
 }
 
-struct Bar {
-    key: String,
-    sub: String,
-    class: &'static str,
-    value: Option<f64>,
-    title: String,
-}
-
-/// One horizontal bar with its label and value. `max` is the longest bar of the chart.
-fn bar_row(b: &Bar, max: f64) -> String {
-    let mut s = format!("<div class=br title=\"{}\"><span class=bk><b>{}</b>", esc(&b.title), esc(&b.key));
-    if !b.sub.is_empty() {
-        let _ = write!(s, " <span class=sub>{}</span>", esc(&b.sub));
-    }
-    s.push_str("</span><span class=bt>");
-    match b.value {
-        Some(v) if max > 0.0 => {
-            let _ = write!(s, "<i class=\"bar {}\" style=\"width:calc((100% - 64px)*{:.4})\"></i><span class=bv>{}</span>", b.class, (v / max).clamp(0.0, 1.0), fmt(v));
-        }
-        _ => s.push_str("<span class=bv>–</span>"),
-    }
-    s + "</span></div>"
-}
-
-fn legend(backends: &[&str]) -> String {
-    if backends.len() < 2 {
-        return String::new();
-    }
-    let mut s = String::from("<div class=legend>");
-    for b in backends {
-        let _ = write!(s, "<span><i class=\"{}\"></i>{}</span>", backend_class(b), esc(&backend_name(b)));
-    }
-    s + "</div>"
-}
-
-/// Backends in a fixed order, so the same backend is always the same bar of a group.
-fn backends_of(rows: &[&Value]) -> Vec<String> {
-    let mut v: Vec<String> = rows.iter().map(|r| st(r, "backend").to_string()).collect();
-    v.sort_by_key(|b| (match b.as_str() { "rocm" => 0, "vulkan" => 1, _ => 2 }, b.clone()));
-    v.dedup();
-    v
-}
-
-pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
-    let mut by_model: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
-    for r in rows {
-        by_model.entry(r["model"].as_str().unwrap_or("?").to_string()).or_default().push(r);
-    }
-    let mut h = head("AMD AI Arena", CSP_SCRIPT, "index.html");
-    let _ = write!(
-        h,
-        "<p class=sub>Local AI speed on AMD Radeon and Ryzen AI systems, measured with amd-ai-bench. The built-in engine is llama.cpp {}; other engines are measured as the user runs them. {accepted} run{} · ranked on one user sending 2,048 tokens and receiving 256.</p><p class=sub>Results are self-reported unless marked verified. Every row links to its full report, including what the engine actually placed on the GPU.</p>",
-        esc(&registry::engine().source_tag),
-        if accepted == 1 { "" } else { "s" }
-    );
-
-    // Filters are shown by the script; without it the page is the full ranked tables.
-    let mut gpus: Vec<&str> = rows.iter().map(|r| st(r, "gpu")).collect();
-    gpus.sort();
-    gpus.dedup();
-    h.push_str("<form id=f class=\"card filters js\" aria-label=\"Filter and sort the leaderboard\"><label>Model<select name=model><option value=\"\">All models</option>");
-    for m in by_model.keys() {
-        let _ = write!(h, "<option value=\"{0}\">{0}</option>", esc(m));
-    }
-    h.push_str("</select></label><label>Engine · channel<select name=backend><option value=\"\">All</option>");
-    for b in backends_of(&rows.iter().collect::<Vec<_>>()) {
-        let _ = write!(h, "<option value=\"{}\">{}</option>", esc(&b), esc(&backend_name(&b)));
-    }
-    h.push_str("</select></label><label>GPU<select name=gpu><option value=\"\">All GPUs</option>");
-    for g in &gpus {
-        let _ = write!(h, "<option value=\"{0}\">{0}</option>", esc(g));
-    }
-    h.push_str("</select></label><label>Sort by<select name=sort><option value=tps>Tokens/s, fastest first</option><option value=ttft>First-token wait, shortest first</option><option value=peak>Peak total tokens/s, highest first</option><option value=date>Date, newest first</option></select></label><label class=check><input type=checkbox name=verified> Verified only</label><div class=fend><span id=count class=sub role=status></span><button type=button id=reset>Reset</button></div></form>");
-
-    for (model, list) in &mut by_model {
-        list.sort_by(|a, b| b["tokens_per_second"].as_f64().unwrap_or(0.0).total_cmp(&a["tokens_per_second"].as_f64().unwrap_or(0.0)));
-        let _ = write!(h, "<section class=model data-model=\"{0}\"><h2>{0}</h2>", esc(model));
-        let max = list.first().and_then(|r| r["tokens_per_second"].as_f64()).unwrap_or(0.0);
-        let backends = backends_of(list);
+/// One result as a row of a list. On the board it names its machine and can be picked for the
+/// compare view; on a machine page the machine is the heading above it.
+fn row(r: &Value, i: usize, max: f64, board: bool) -> String {
+    let s = |k: &str| esc(st(r, k));
+    let f = |k: &str| r[k].as_f64().map(|v| v.to_string()).unwrap_or_default();
+    let bname = esc(&backend_name(st(r, "backend")));
+    let mut h = String::from("<li");
+    if board {
         let _ = write!(
             h,
-            "<div class=\"card chart\"><h3 class=ct>Tokens per second</h3><p class=\"sub cn\">One user, 2,048 tokens in and 256 out. Higher is better.</p>{}<div class=\"bars wide\">",
-            legend(&backends.iter().map(String::as_str).collect::<Vec<_>>())
+            " data-id=\"{}\" data-model=\"{}\" data-gpu=\"{}\" data-backend=\"{}\" data-date=\"{}\" data-verified=\"{}\" data-tps=\"{}\" data-ttft=\"{}\" data-peak=\"{}\"{}",
+            s("id"),
+            s("model"),
+            s("gpu"),
+            s("backend"),
+            s("date"),
+            if r["verified"] == true { 1 } else { 0 },
+            f("tokens_per_second"),
+            f("first_token_seconds"),
+            f("peak_total_tokens_per_second"),
+            if i == 0 { " class=lead" } else { "" },
         );
-        for r in list.iter().take(CHART_ROWS) {
-            let (gpu, system, backend) = (st(r, "gpu"), st(r, "system"), st(r, "backend"));
-            let value = r["tokens_per_second"].as_f64();
-            let sub = [system.to_string(), backend_name(backend)].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
-            let title = format!("{gpu}, {sub}: {} tokens/s", value.map_or("–".into(), fmt));
-            h.push_str(&bar_row(&Bar { key: gpu.into(), sub, class: backend_class(backend), value, title }, max));
-        }
-        let _ = write!(h, "</div><p class=\"sub more\"{}>Top {CHART_ROWS} of {}. The table lists all.</p></div>", if list.len() > CHART_ROWS { "" } else { " hidden" }, list.len());
+    }
+    let _ = write!(h, " style=\"--i:{}\"><span class=rk>{:02}</span><div class=who><b>{}</b><span class=meta>{}{bname}</span>", i.min(12), i + 1, s("model"), glyph(st(r, "backend")));
+    if board {
+        let _ = write!(h, "<span class=\"meta m2\"><a href=\"machines.html#{}\">{}</a>{}</span>", s("machine"), s("gpu"), if st(r, "system").is_empty() { String::new() } else { format!(" · {}", s("system")) });
+    } else if !st(r, "kernel").is_empty() {
+        let _ = write!(h, "<span class=meta>kernel {}</span>", s("kernel"));
+    }
+    let tags = marks(r) + &placement(r);
+    if !tags.is_empty() {
+        let _ = write!(h, "<span class=tags>{tags}</span>");
+    }
+    let v = tps(r);
+    let _ = write!(
+        h,
+        "</div><div class=ln><i style=\"transform:scaleX({:.4})\"></i></div><div class=v><span class=vn>{}</span><span class=vu>tokens/s</span></div><div class=x>",
+        v.filter(|_| max > 0.0).map_or(0.0, |v| (v / max).clamp(0.0, 1.0)),
+        v.map_or("–".into(), fmt),
+    );
+    let mut lines = Vec::new();
+    if let Some(t) = r["first_token_seconds"].as_f64() {
+        lines.push(format!("first word {} s", fmt(t)));
+    }
+    if let (Some(p), Some(k)) = (r["peak_total_tokens_per_second"].as_f64(), r["peak_total_clients"].as_str()) {
+        lines.push(format!("{} t/s with {} users", fmt(p), esc(k)));
+    }
+    let extra = [r["score"].as_f64().map(|v| format!("score {v:.0}")), r["mean_power_w"].as_f64().map(|w| format!("{w:.0} W package"))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    if !extra.is_empty() {
+        lines.push(extra);
+    }
+    let _ = write!(h, "{}</div><div class=act><span>{}</span><a href=\"{}\">report</a>", lines.join("<br>"), s("date"), s("page"));
+    if board {
+        let _ = write!(h, "<label class=\"pick js\"><input type=checkbox class=pk value=\"{}\" data-model=\"{}\"><span>compare</span></label>", s("id"), s("model"));
+    }
+    h + "</div></li>"
+}
 
-        h.push_str("<div class=card><div class=wrap><table class=board><thead><tr><th class=js>Compare</th><th>#</th><th>GPU</th><th>System</th><th>Engine · channel</th><th class=n>Tokens/s</th><th class=n>Score</th><th class=n>First token, s</th><th class=n>Peak total tokens/s</th><th>Placement</th><th>Date</th><th>Report</th></tr></thead><tbody>");
-        for (i, r) in list.iter().enumerate() {
-            let s = |k: &str| esc(st(r, k));
-            let f = |k: &str| r[k].as_f64().map(|v| v.to_string()).unwrap_or_default();
-            let _ = write!(
-                h,
-                "<tr data-id=\"{id}\" data-gpu=\"{gpu}\" data-system=\"{system}\" data-backend=\"{backend}\" data-date=\"{date}\" data-verified=\"{ver}\" data-tps=\"{}\" data-ttft=\"{}\" data-peak=\"{}\"><td class=js><label class=pick><input type=checkbox class=pk value=\"{id}\" data-model=\"{model}\" aria-label=\"Compare {gpu}, {bname}\"></label></td>",
-                f("tokens_per_second"),
-                f("first_token_seconds"),
-                f("peak_total_tokens_per_second"),
-                id = s("id"),
-                gpu = s("gpu"),
-                system = s("system"),
-                backend = s("backend"),
-                date = s("date"),
-                ver = if r["verified"] == true { 1 } else { 0 },
-                model = esc(model),
-                bname = esc(&backend_name(st(r, "backend"))),
-            );
-            let _ = write!(
-                h,
-                "<td class=rk>{}</td><td>{}{}</td><td><a href=\"machines.html#{}\">{}</a><br><span class=sub>{}</span></td><td>{}</td><td class=n><b>{}</b></td><td class=n>{}</td><td class=n>{}</td><td class=n>{}</td><td>{}</td><td>{}</td><td><a href=\"{}\">open</a></td></tr>",
-                i + 1,
-                s("gpu"),
-                marks(r),
-                s("machine"),
-                if st(r, "system").is_empty() { "this machine".into() } else { s("system") },
-                s("kernel"),
-                esc(&backend_name(st(r, "backend"))),
-                num(&r["tokens_per_second"]),
-                r["score"].as_f64().map_or("–".to_string(), |v| format!("{v:.0}")),
-                num(&r["first_token_seconds"]),
-                peak(r),
-                placement(r),
-                s("date"),
-                s("page"),
-            );
-        }
-        h.push_str("</tbody></table></div><p class=\"sub empty\" hidden>No result matches the filters.</p></div></section>");
+fn fail_row(r: &Value, board: bool) -> String {
+    let s = |k: &str| esc(st(r, k));
+    let mut h = format!("<li class=fail><div class=who><b>{}</b><span class=meta>{}{}</span>", s("model"), glyph(st(r, "backend")), esc(&backend_name(st(r, "backend"))));
+    if board {
+        let _ = write!(h, "<span class=meta>{}</span>", s("gpu"));
     }
-    if rows.is_empty() {
-        h.push_str("<p class=sub>No results yet.</p>");
-    }
-    if !failed.is_empty() {
-        h.push_str("<h2>Could not run</h2><p class=sub>Combinations that were tried and failed. They are part of the record.</p><div class=card><div class=wrap><table><tr><th>GPU</th><th>Model</th><th>Engine · channel</th><th>Reason</th><th>Date</th><th>Report</th></tr>");
-        for r in failed {
-            let s = |k: &str| esc(st(r, k));
-            let _ = write!(h, "<tr><td>{}</td><td>{}</td><td>{}</td><td><span class=\"badge c\">{}</span></td><td>{}</td><td><a href=\"{}\">open</a></td></tr>", s("gpu"), s("model"), s("backend"), s("failure"), s("date"), s("page"));
-        }
-        h.push_str("</table></div></div>");
-    }
-    h.push_str(ADD);
-    h.push_str("<div id=cmp class=\"cmpbar js\" hidden><span id=cmpt role=status></span><span class=cmpa><a id=cmpgo class=btn>Compare</a><button type=button id=cmpx>Clear</button></span></div>");
-    let _ = write!(h, "<footer>The same numbers are in <a href=\"data.json\">data.json</a>. Filters and the compare view need JavaScript; the tables and reports do not.</footer></main><script>{JS_COMMON}{JS_INDEX}</script></html>");
+    let _ = write!(h, "</div><div><span class=\"badge c\">{}</span></div><div class=act><span>{}</span><a href=\"{}\">report</a></div></li>", s("failure"), s("date"), s("page"));
     h
 }
 
-const ADD: &str = "<h2 id=add>Add your result</h2><div class=card><ol class=steps>\
+/// Every result on one scale: a needle per result, the fastest one named.
+fn dial(sorted: &[&Value]) -> String {
+    let with: Vec<(&Value, f64)> = sorted.iter().filter_map(|r| Some((*r, tps(r)?))).collect();
+    let Some(&(_, top)) = with.first() else { return String::new() };
+    let low = with.last().map_or(top, |x| x.1);
+    let axis = ((top / 10.0).ceil() * 10.0).max(10.0);
+    let mut h = format!(
+        "<div class=dial role=img aria-label=\"{} on one scale from 0 to {axis:.0} tokens per second. The fastest is {}, the slowest {}.\"><div class=ticks>",
+        plural(with.len(), "result"),
+        fmt(top),
+        fmt(low)
+    );
+    for t in 0..=50 {
+        let _ = write!(h, "<i{} style=\"left:{}%\"></i>", if t % 5 == 0 { " class=big" } else { "" }, t * 2);
+    }
+    h.push_str("</div><div class=labs>");
+    for k in 0..=10 {
+        let _ = write!(h, "<span style=\"left:{}%\">{:.0}</span>", k * 10, axis * k as f64 / 10.0);
+    }
+    h.push_str("</div>");
+    for (i, (r, v)) in with.iter().enumerate().take(DIAL_MARKS) {
+        let lead = i == 0;
+        // Heights vary by position only, so that marks at nearly the same speed stay apart.
+        let named = lead || (i + 1 == with.len() && (top - v) / axis > 0.12);
+        let height = if lead { 150 } else if named { 134 } else { 60 + ((i * 37) % 5) * 14 };
+        let _ = write!(
+            h,
+            "<div class=\"n{}\" style=\"left:{:.2}%;height:{height}px;--i:{}\" title=\"{} · {} · {}: {} tokens/s\">{}{}</div>",
+            if lead { " lead" } else { "" },
+            v / axis * 100.0,
+            i.min(20),
+            esc(st(r, "model")),
+            esc(&backend_name(st(r, "backend"))),
+            esc(st(r, "gpu")),
+            fmt(*v),
+            glyph(st(r, "backend")),
+            if named { format!("<span>{}</span>", fmt(*v)) } else { String::new() },
+        );
+    }
+    h + "</div>"
+}
+
+fn card(span: u8, lead: bool, label: &str, big: &str, unit: &str, text: &str, i: usize) -> String {
+    format!("<div class=\"shell s{span}\" style=\"--i:{i}\"><div class=core><span class=\"mono lab\">{label}</span><div><div class=\"big{}\">{big}<small>{unit}</small></div><p>{text}</p></div></div></div>", if lead { " hot" } else { "" })
+}
+
+/// The facts the board can state from its own rows: the fastest result, the one that drew the
+/// least power, the most output with many users, and ROCm against Vulkan on the same machine.
+fn highlights(rows: &[Value], top: &Value) -> String {
+    let mut cards: Vec<(bool, String, String, String, String)> = Vec::new();
+    let mark = |r: &Value| format!("{}{}", glyph(st(r, "backend")), esc(&backend_name(st(r, "backend"))));
+    cards.push((
+        true,
+        format!("{} · fastest", mark(top)),
+        tps(top).map_or("–".into(), fmt),
+        "tokens/s".into(),
+        format!("{}, one user, 2,048 tokens in and 256 out.{}", esc(st(top, "model")), top["first_token_seconds"].as_f64().map_or(String::new(), |t| format!(" First word after {} s.", fmt(t)))),
+    ));
+    if let Some((r, w)) = rows.iter().filter_map(|r| Some((r, r["mean_power_w"].as_f64()?))).min_by(|a, b| a.1.total_cmp(&b.1)) {
+        cards.push((false, format!("{} · least power", mark(r)), format!("{w:.0}"), "watts".into(), format!("{} at {} tokens/s. Package power as the chip reports it, not at the outlet.", esc(st(r, "model")), tps(r).map_or("–".into(), fmt))));
+    }
+    if let Some((r, p)) = rows.iter().filter_map(|r| Some((r, r["peak_total_tokens_per_second"].as_f64()?))).max_by(|a, b| a.1.total_cmp(&b.1)) {
+        cards.push((false, format!("{} · many users", mark(r)), fmt(p), "tokens/s in total".into(), format!("{} serving {} users at once.", esc(st(r, "model")), esc(r["peak_total_clients"].as_str().unwrap_or("several")))));
+    }
+    // The built-in engine on both channels, same machine and model: the best run of each.
+    let mut pairs: BTreeMap<(&str, &str), (f64, f64)> = BTreeMap::new();
+    for r in rows {
+        if let Some(v) = tps(r) {
+            let e = pairs.entry((st(r, "machine"), st(r, "model"))).or_insert((0.0, 0.0));
+            match st(r, "backend") {
+                "rocm" => e.0 = e.0.max(v),
+                "vulkan" => e.1 = e.1.max(v),
+                _ => {}
+            }
+        }
+    }
+    let both: Vec<(&str, f64, f64)> = pairs.iter().filter(|(_, v)| v.0 > 0.0 && v.1 > 0.0).map(|(k, v)| (k.1, v.0, v.1)).collect();
+    let gap = |x: &(&str, f64, f64)| x.1.max(x.2) / x.1.min(x.2) - 1.0;
+    if let Some(p) = both.iter().max_by(|a, b| gap(a).total_cmp(&gap(b))).filter(|p| gap(p) >= 0.005) {
+        let (winner, hi, lo) = if p.2 > p.1 { ("Vulkan", p.2, p.1) } else { ("ROCm", p.1, p.2) };
+        let (v, r) = (both.iter().filter(|x| x.2 > x.1).count(), both.iter().filter(|x| x.1 > x.2).count());
+        let rest = if both.len() == 1 { "Same machine, same model, same engine.".to_string() } else { format!("Of {} measured on both, Vulkan is faster on {v} and ROCm on {r}.", plural(both.len(), "model")) };
+        cards.push((false, "ROCm or Vulkan".into(), format!("+{:.0}", gap(p) * 100.0), format!("% for {winner} on {}", esc(p.0)), format!("{} against {} tokens/s. {rest}", fmt(hi), fmt(lo))));
+    }
+    let spans: &[u8] = match cards.len() {
+        1 => &[12],
+        2 => &[7, 5],
+        3 => &[7, 5, 12],
+        _ => &[7, 5, 5, 7],
+    };
+    let mut h = String::from("<div class=bento>");
+    for (i, (lead, label, big, unit, text)) in cards.iter().enumerate() {
+        h.push_str(&card(spans[i], *lead, label, big, unit, text, i));
+    }
+    h + "</div>"
+}
+
+fn pill(name: &str, value: &str, label: &str, checked: bool) -> String {
+    format!("<label class=pill><input type=radio name={name} value=\"{}\"{}><span>{}</span></label>", esc(value), if checked { " checked" } else { "" }, esc(label))
+}
+
+pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
+    let mut sorted: Vec<&Value> = rows.iter().collect();
+    sorted.sort_by(by_speed);
+    let uniq = |k: &str| {
+        let mut v: Vec<&str> = rows.iter().map(|r| st(r, k)).collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    let machines = uniq("machine").len();
+    let mut h = head("AMD AI Arena", CSP_SCRIPT, "index.html");
+    let _ = write!(h, "<header class=hero><span class=\"tag mono\">AMD AI Arena · {} · {}", plural(rows.len(), "result"), plural(machines, "machine"));
+    if let Some(d) = rows.iter().map(|r| st(r, "date")).max().filter(|d| !d.is_empty()) {
+        let _ = write!(h, " · {}", esc(d));
+    }
+    h.push_str("</span>");
+    match sorted.first().filter(|r| tps(r).is_some()) {
+        Some(top) => {
+            let _ = write!(h, "<h1>{} writes <b>{} tokens a second</b> with {}.</h1>{}</header>", esc(st(top, "gpu")), tps(top).map_or("–".into(), fmt), esc(st(top, "model")), dial(&sorted));
+            let _ = write!(h, "<section aria-label=\"Highlights\">{}</section>", highlights(rows, top));
+        }
+        None => h.push_str("<h1>No results yet.</h1></header>"),
+    }
+
+    let _ = write!(
+        h,
+        "<section id=board><h2>The board</h2><p class=note>{} from {}, ranked on one user sending 2,048 tokens and receiving 256. Measured with amd-ai-bench; the built-in engine is llama.cpp {}, other engines are measured as the user runs them. Results are self-reported unless marked verified. Every row links to its full report.</p>",
+        plural(rows.len(), "result"),
+        plural(accepted, "run"),
+        esc(&registry::engine().source_tag)
+    );
+    // Filters are shown by the script; without it the page is the full ranked list.
+    h.push_str("<form id=f class=\"filters js\" aria-label=\"Filter and sort the board\"><fieldset class=fr><legend class=vh>Model</legend>");
+    h.push_str(&pill("model", "", "All models", true));
+    for m in uniq("model") {
+        h.push_str(&pill("model", m, m, false));
+    }
+    h.push_str("</fieldset><fieldset class=fr><legend class=vh>Sort by</legend>");
+    for (i, (k, name)) in [("tps", "Speed"), ("ttft", "First word"), ("peak", "Many users"), ("date", "Newest")].iter().enumerate() {
+        h.push_str(&pill("sort", k, name, i == 0));
+    }
+    h.push_str("</fieldset><div class=fr><label class=sel><span class=vh>Engine and channel</span><select name=backend><option value=\"\">All engines</option>");
+    let mut backends = uniq("backend");
+    backends.sort_by_key(|b| (match *b { "rocm" => 0, "vulkan" => 1, _ => 2 }, *b));
+    for b in backends {
+        let _ = write!(h, "<option value=\"{}\">{}</option>", esc(b), esc(&backend_name(b)));
+    }
+    h.push_str("</select></label><label class=sel><span class=vh>GPU</span><select name=gpu><option value=\"\">All GPUs</option>");
+    for g in uniq("gpu") {
+        let _ = write!(h, "<option value=\"{0}\">{0}</option>", esc(g));
+    }
+    h.push_str("</select></label><label class=pill><input type=checkbox name=verified><span>Verified only</span></label><button type=button id=reset>Reset</button><span id=count class=count role=status></span></div></form><ol class=rows id=rows>");
+    let max = sorted.first().and_then(|r| tps(r)).unwrap_or(0.0);
+    for (i, r) in sorted.iter().enumerate() {
+        h.push_str(&row(r, i, max, true));
+    }
+    h.push_str("</ol><p class=note id=empty hidden>No result matches the filters.</p></section>");
+    if !failed.is_empty() {
+        h.push_str("<section><h2>Could not run</h2><p class=note>Combinations that were tried and failed. They are part of the record.</p><ul class=rows>");
+        for r in failed {
+            h.push_str(&fail_row(r, true));
+        }
+        h.push_str("</ul></section>");
+    }
+    h.push_str(ADD);
+    h.push_str("<div id=cmp class=\"cmpbar js\" hidden><span id=cmpt role=status></span><a id=cmpgo class=btn>Compare</a><button type=button id=cmpx>Clear</button></div>");
+    let _ = write!(h, "<footer><span>The same numbers are in <a href=\"data.json\">data.json</a>. Filters and the compare view need JavaScript; the list and the reports do not.</span><span class=mono>amd-ai-bench</span></footer></main><script>{JS_COMMON}{JS_INDEX}</script></html>");
+    h
+}
+
+const ADD: &str = "<section id=add><h2>Add a result</h2><div class=bento><div class=\"shell s7\"><div class=core><ol class=steps>\
 <li><b>Run.</b> On the machine, run <code>amd-ai-bench run</code>. The quick preset is enough for a row here; <code>--preset standard</code> adds long inputs, more clients and a sustained load.</li>\
 <li><b>Submit.</b> Run <code>amd-ai-bench submit &lt;run folder&gt;</code>. It checks the run, writes the submission file into that folder and prints its name. Nothing is uploaded.</li>\
 <li><b>Pull request.</b> Add the file, under the name it was given, to <code>submissions/</code> on the <code>arena-data</code> branch and open a pull request against that branch. Only runs with the default settings are listed. A check validates the file; once merged, the site rebuilds.</li>\
-</ol><p><b>What the file contains:</b> the machine model, BIOS, kernel and driver versions, and the measurements with a digest of the request records.</p>\
-<p><b>What it does not contain:</b> no host name, no serial number, no user name. It is a plain JSON file, so you can read it before sending it. Everything on the <code>arena-data</code> branch is public.</p>\
-<p class=sub>Results are self-reported. A run sent with its per-request records is marked reproducible once the figures have been recomputed from them, and verified only when a maintainer lists its file name in <code>verified.txt</code>. A result far from the others for the same machine is marked as needing review. A combination that failed is listed as failed.</p></div>";
+</ol></div></div><div class=\"shell s5\"><div class=core><div><span class=\"mono lab\">In the file</span><p>The machine model, BIOS, kernel and driver versions, and the measurements with a digest of the request records.</p></div>\
+<div><span class=\"mono lab\">Not in the file</span><p>No host name, no serial number, no user name. It is a plain JSON file, so you can read it before sending it. Everything on the <code>arena-data</code> branch is public.</p></div></div></div></div>\
+<p class=note>Results are self-reported. A run sent with its per-request records is marked reproducible once the figures have been recomputed from them, and verified only when a maintainer lists its file name in <code>verified.txt</code>. A result far from the others for the same machine is marked as needing review. A combination that failed is listed as failed.</p></section>";
 
 /// All results of one GPU in one system, so an owner can see what to expect.
 pub fn machines(rows: &[Value], failed: &[Value]) -> String {
@@ -279,132 +376,158 @@ pub fn machines(rows: &[Value], failed: &[Value]) -> String {
         groups.entry(key(r)).or_default().1.push(r);
     }
     let mut h = head("Machines", CSP_STATIC, "machines.html");
-    h.push_str("<p class=sub>Every result from the same GPU in the same system, across models and backends. One user sending 2,048 tokens and receiving 256. Results are self-reported unless marked verified.</p>");
-    if groups.is_empty() {
-        h.push_str("<p class=sub>No results yet.</p>");
-    }
+    let _ = write!(h, "<header class=top><span class=\"tag mono\">AMD AI Arena · {}</span><h1>Machines</h1><p class=note>Every result from the same GPU in the same system, across models and engines. One user sending 2,048 tokens and receiving 256. Results are self-reported unless marked verified.</p>", plural(groups.len(), "machine"));
     if groups.len() > 1 {
-        h.push_str("<div class=card><ul class=toc>");
+        h.push_str("<ul class=fr>");
         for ((gpu, system, id), (ok, bad)) in &groups {
-            let n = ok.len() + bad.len();
-            let _ = write!(h, "<li><a href=\"#{}\">{}</a> <span class=sub>{} · {n} result{}</span></li>", esc(id), esc(gpu), esc(system), if n == 1 { "" } else { "s" });
+            let _ = write!(h, "<li><a class=btn href=\"#{}\" title=\"{}\">{} · {}</a></li>", esc(id), esc(system), esc(gpu), ok.len() + bad.len());
         }
-        h.push_str("</ul></div>");
+        h.push_str("</ul>");
+    }
+    h.push_str("</header>");
+    if groups.is_empty() {
+        h.push_str("<p class=note>No results yet.</p>");
     }
     for ((gpu, system, id), (ok, bad)) in &mut groups {
-        let _ = write!(h, "<section id=\"{}\"><h2>{}</h2><p class=sub>{}</p>", esc(id), esc(gpu), esc(system));
-        // Newest first, so the chart and the facts describe the machine as last measured.
-        ok.sort_by(|a, b| st(b, "date").cmp(st(a, "date")).then(b["tokens_per_second"].as_f64().unwrap_or(0.0).total_cmp(&a["tokens_per_second"].as_f64().unwrap_or(0.0))));
+        let _ = write!(h, "<section id=\"{}\"><h2>{}</h2><p class=note>{} · {}</p>", esc(id), esc(gpu), esc(system), plural(ok.len() + bad.len(), "result"));
         if !ok.is_empty() {
-            let backends = backends_of(ok);
-            let mut models: Vec<&str> = ok.iter().map(|r| st(r, "model")).collect();
-            models.sort();
-            models.dedup();
-            let latest = |m: &str, b: &str| ok.iter().find(|r| st(r, "model") == m && st(r, "backend") == b);
-            let max = models.iter().flat_map(|m| backends.iter().filter_map(|b| latest(m, b)?["tokens_per_second"].as_f64())).fold(0.0f64, f64::max);
-            let _ = write!(
-                h,
-                "<div class=\"card chart\"><h3>Tokens per second by model</h3><p class=sub>The most recent run of each model and backend. Higher is better.</p>{}<div class=bars>",
-                legend(&backends.iter().map(String::as_str).collect::<Vec<_>>())
-            );
-            for m in &models {
-                let _ = write!(h, "<div class=bg><div class=bc>{}</div>", esc(m));
-                for b in &backends {
-                    let value = latest(m, b).and_then(|r| r["tokens_per_second"].as_f64());
-                    let title = format!("{}, {m}: {}", backend_name(b), value.map_or("no result".into(), |v| format!("{} tokens/s", fmt(v))));
-                    h.push_str(&bar_row(&Bar { key: backend_name(b).into(), sub: String::new(), class: backend_class(b), value, title }, max));
-                }
-                h.push_str("</div>");
+            ok.sort_by(by_speed);
+            let max = tps(ok[0]).unwrap_or(0.0);
+            h.push_str("<ol class=rows>");
+            for (i, r) in ok.iter().enumerate() {
+                h.push_str(&row(r, i, max, false));
             }
-            h.push_str("</div></div><div class=card><div class=wrap><table class=board><tr><th>Model</th><th>Engine · channel</th><th class=n>Tokens/s</th><th class=n>First token, s</th><th class=n>Peak total tokens/s</th><th>Placement</th><th>Kernel</th><th>Date</th><th>Report</th></tr>");
-            let mut listed = ok.clone();
-            listed.sort_by(|a, b| st(a, "model").cmp(st(b, "model")).then(b["tokens_per_second"].as_f64().unwrap_or(0.0).total_cmp(&a["tokens_per_second"].as_f64().unwrap_or(0.0))));
-            for r in listed {
-                let s = |k: &str| esc(st(r, k));
-                let _ = write!(
-                    h,
-                    "<tr><td>{}</td><td>{}{}</td><td class=n><b>{}</b></td><td class=n>{}</td><td class=n>{}</td><td>{}</td><td>{}</td><td>{}</td><td><a href=\"{}\">open</a></td></tr>",
-                    s("model"),
-                    esc(&backend_name(st(r, "backend"))),
-                    marks(r),
-                    num(&r["tokens_per_second"]),
-                    num(&r["first_token_seconds"]),
-                    peak(r),
-                    placement(r),
-                    s("kernel"),
-                    s("date"),
-                    s("page"),
-                );
-            }
-            h.push_str("</table></div></div>");
-            let facts = &ok[0]["facts"];
-            let _ = write!(h, "<div class=card><h3>As last measured</h3><p class=sub>{}</p><div class=wrap><table>", esc(st(ok[0], "date")));
-            for (k, label) in [("system", "System"), ("bios", "BIOS"), ("os", "OS"), ("kernel", "Kernel"), ("cpu", "CPU"), ("memory", "Memory split"), ("mesa", "Mesa"), ("linux_firmware", "linux-firmware"), ("gpu_driver", "GPU driver and VBIOS")] {
-                let _ = write!(h, "<tr><th scope=row>{label}</th><td>{}</td></tr>", facts[k].as_str().map_or("–".into(), esc));
-            }
-            h.push_str("</table></div></div>");
+            h.push_str("</ol>");
         }
         if !bad.is_empty() {
-            h.push_str("<div class=card><h3>Could not run</h3><div class=wrap><table><tr><th>Model</th><th>Engine · channel</th><th>Reason</th><th>Date</th><th>Report</th></tr>");
+            h.push_str("<h3>Could not run</h3><ul class=rows>");
             for r in bad.iter() {
-                let s = |k: &str| esc(st(r, k));
-                let _ = write!(h, "<tr><td>{}</td><td>{}</td><td><span class=\"badge c\">{}</span></td><td>{}</td><td><a href=\"{}\">open</a></td></tr>", s("model"), esc(&backend_name(st(r, "backend"))), s("failure"), s("date"), s("page"));
+                h.push_str(&fail_row(r, false));
             }
-            h.push_str("</table></div></div>");
+            h.push_str("</ul>");
+        }
+        // The newest run describes the machine as last measured.
+        if let Some(last) = ok.iter().max_by_key(|r| st(r, "date")) {
+            let _ = write!(h, "<div class=\"shell facts\"><div class=core><span class=\"mono lab\">As last measured · {}</span><dl>", esc(st(last, "date")));
+            for (k, label) in [("system", "System"), ("bios", "BIOS"), ("os", "OS"), ("kernel", "Kernel"), ("cpu", "CPU"), ("memory", "Memory split"), ("mesa", "Mesa"), ("linux_firmware", "linux-firmware"), ("gpu_driver", "GPU driver and VBIOS")] {
+                let _ = write!(h, "<dt>{label}</dt><dd>{}</dd>", last["facts"][k].as_str().map_or("–".into(), esc));
+            }
+            h.push_str("</dl></div></div>");
         }
         h.push_str("</section>");
     }
-    h + "<footer>Grouped by GPU label and system model as reported by the machine. Two units of the same model share a section.</footer></main></html>"
+    h + "<footer><span>Grouped by GPU label and system model as reported by the machine. Two units of the same model share a section.</span><span class=mono>amd-ai-bench</span></footer></main></html>"
 }
 
 /// The compare view. Its content is built in the browser from the embedded rows.
 pub fn compare(rows: &[Value]) -> String {
     let mut h = head("Compare", CSP_SCRIPT, "compare.html");
-    h.push_str("<p class=sub>Two to four results of the same model, side by side. The address of this page keeps the selection, so it can be shared.</p><noscript><div class=card><p>This view needs JavaScript. The <a href=\"index.html\">leaderboard</a>, the <a href=\"machines.html\">machine pages</a> and every report work without it.</p></div></noscript>");
-    h.push_str("<form id=pick class=\"card js\" aria-label=\"Choose results\"><label class=fl>Model<select id=pm name=model></select></label><p class=sub id=ph>Pick two to four results.</p><div id=pl class=picks></div></form><div id=out class=js></div>");
-    let _ = write!(h, "<footer>Colour marks the backend. Letters mark the selected results; a lighter bar is a further result on the same backend.</footer></main><script type=\"application/json\" id=arena-data>{}</script><script>{JS_COMMON}{JS_COMPARE}</script></html>", script_json(&json!({ "rows": rows })));
+    h.push_str("<header class=top><span class=\"tag mono\">AMD AI Arena · Compare</span><h1>Compare</h1><p class=note>Two to four results of the same model, side by side. The address of this page keeps the selection, so it can be shared.</p></header><noscript><div class=card><p>This view needs JavaScript. The <a href=\"index.html\">board</a>, the <a href=\"machines.html\">machine pages</a> and every report work without it.</p></div></noscript>");
+    h.push_str("<form id=pick class=\"card js\" aria-label=\"Choose results\"><label class=sel><span class=vh>Model</span><select id=pm name=model></select></label><p class=note id=ph>Pick two to four results.</p><div id=pl class=picks></div></form><div id=out class=js></div>");
+    let _ = write!(h, "<footer><span>Letters mark the selected results. A is the brightest bar, D the faintest.</span><span class=mono>amd-ai-bench</span></footer></main><script type=\"application/json\" id=arena-data>{}</script><script>{JS_COMMON}{JS_COMPARE}</script></html>", script_json(&json!({ "rows": rows })));
     h
 }
 
 const CSS: &str = r##"
-:root{--s-other:#8a8a8a;--diff:rgba(251,179,21,.16);--edge:#8d8d8d}
-@media(prefers-color-scheme:dark){:root{--s-other:#8a8a8a;--diff:rgba(251,179,21,.14);--edge:#777}}
-[hidden]{display:none!important}a{color:var(--ink);text-underline-offset:2px}
-.grid{grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr))}
-.nav{display:flex;flex-wrap:wrap;gap:0 20px;margin:10px 0 14px;border-bottom:1px solid var(--rule)}
-.nav a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink2);text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}
-.nav a:hover{color:var(--ink)}.nav a[aria-current]{color:var(--ink);border-color:var(--ink);font-weight:600}
-:not(html).js{display:none}html.js .js{display:revert}html.js .filters{display:grid}html.js .cmpbar{display:flex}
-.filters{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px 14px;align-items:end}
-.filters label,.fl{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--ink2)}.fl{max-width:340px}
-select,button,.btn{min-height:44px;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--edge);border-radius:8px;padding:0 14px;max-width:100%}
-button,.btn{cursor:pointer;display:inline-flex;align-items:center;text-decoration:none}.btn[aria-disabled]{color:var(--ink2);border-style:dashed;cursor:default}
-select:focus-visible,button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
-input[type=checkbox]{width:20px;height:20px;margin:0;flex:none;accent-color:var(--ink)}
-.filters label.check,.picks label{flex-direction:row;align-items:center;gap:10px;min-height:44px;font-size:14px;color:var(--ink)}
-.fend{display:flex;align-items:center;justify-content:space-between;gap:12px;grid-column:1/-1}
-.pick{display:flex;align-items:center;justify-content:center;width:44px;height:44px;margin:-4px 0}
-.picks label{display:flex;padding:4px 0;border-bottom:1px solid var(--rule)}.picks label:last-child{border-bottom:0}.picks{margin-top:6px}
-.cmpbar{position:sticky;bottom:12px;z-index:2;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 14px;margin:16px 0;padding:10px 14px;background:var(--surface);border:1px solid var(--edge);border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.18)}
-.cmpa{display:flex;gap:8px}
-.board{min-width:780px}.board td{vertical-align:middle}.wrap{-webkit-overflow-scrolling:touch}
-th[scope=row]{font-weight:400;color:var(--ink2);white-space:nowrap;padding-right:18px;width:1%}
-td,th[scope=row]+td{overflow-wrap:anywhere}
-.bars{margin:8px 0 2px}.br{display:grid;grid-template-columns:64px minmax(0,1fr);gap:10px;align-items:center}.br+.br{margin-top:2px}
-.bars.wide .br{grid-template-columns:minmax(0,300px) minmax(0,1fr)}.bars.wide .br+.br{margin-top:10px}
-.bk{font-size:12px;line-height:16px;color:var(--ink2);overflow-wrap:anywhere}.bk b{font-weight:400}.wide .bk{font-size:13px;line-height:18px}.wide .bk b{color:var(--ink);font-weight:600}.bk .sub{font-size:12px}
-.bt{display:flex;align-items:center;gap:6px;min-width:0;border-left:1px solid var(--rule);padding:1px 0}
-.bar{display:block;flex:none;height:16px;min-width:2px;border-radius:0 4px 4px 0}.bv{font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.bt:hover .bar{filter:brightness(.9)}
-.other{fill:var(--s-other);background:var(--s-other)}.o1{opacity:.68}.o2{opacity:.46}.o3{opacity:.3}
-.bg{margin-top:14px}.bg:first-child{margin-top:0}.bc{font-size:12px;color:var(--ink);margin-bottom:3px;font-variant-numeric:tabular-nums}
-.legend{flex-wrap:wrap;gap:4px 16px}.key{list-style:none;margin:0;padding:0}.key li{display:flex;align-items:baseline;gap:8px;padding:5px 0;flex-wrap:wrap}
-.key i{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}.lt{display:inline-block;min-width:20px;text-align:center;border:1px solid var(--edge);border-radius:5px;font-size:12px;font-weight:600;line-height:18px;flex:none}
-tr.diff td,tr.diff th{background:var(--diff)}.badge.d::before{content:"≠ ";color:var(--ink)}
-.steps{margin:0 0 10px;padding-left:22px}.steps li{margin:6px 0}.card p{margin:8px 0 0}.card p.sub{margin:0}
-.toc{margin:0;padding-left:18px}.toc li{padding:3px 0}.toc a{display:inline-block;padding:8px 0}
-section{scroll-margin-top:12px}
-@media(max-width:620px){main{padding:18px 12px 56px}.card{padding:12px}h1{font-size:22px}.bars.wide .br{grid-template-columns:minmax(0,1fr);gap:3px}.br{grid-template-columns:52px minmax(0,1fr);gap:8px}.fend{flex-wrap:wrap}}
+@font-face{font-family:Sora;src:url(fonts/sora.woff2) format("woff2");font-weight:100 800;font-display:swap}
+@font-face{font-family:"Martian Mono";src:url(fonts/martian-mono.woff2) format("woff2");font-weight:100 800;font-display:swap}
+*,*::before,*::after{box-sizing:border-box}
+:root{--bg:#050505;--core:#0c0c0c;--ink:#f4f1ea;--mute:#8d8a83;--sig:#ffb224;--shell:rgb(255 255 255/.045);--ring:rgb(255 255 255/.07);--e:cubic-bezier(.32,.72,0,1);--m:clamp(16px,4vw,64px);--mono:"Martian Mono",ui-monospace,monospace;color-scheme:dark}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth;scroll-padding-top:96px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Sora,ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
+body::before{content:"";position:fixed;inset:0;background:radial-gradient(60vw 50vh at 78% -8%,rgb(255 178 36/.16),transparent 70%),radial-gradient(50vw 50vh at 0% 100%,rgb(255 120 40/.07),transparent 70%);pointer-events:none}
+h1,h2,h3,p,ol,ul,dl,dd,fieldset{margin:0}ol,ul{padding:0;list-style:none}fieldset{border:0;padding:0;min-width:0}
+a{color:inherit;text-underline-offset:3px;text-decoration-color:rgb(244 241 234/.35)}a:hover{text-decoration-color:currentColor}
+button,select,input{font:inherit;color:inherit}[hidden]{display:none!important}html:not(.js) .js{display:none!important}
+:focus-visible{outline:2px solid var(--sig);outline-offset:3px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.mono{font:500 11px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase}
+code{font:500 .84em var(--mono);background:rgb(255 255 255/.07);padding:2px 6px;border-radius:6px;overflow-wrap:anywhere}
+.gl{width:10px;height:10px;flex:none;fill:currentColor}.gl .h{fill:none;stroke:currentColor;stroke-width:1.4}
+.nav{position:fixed;z-index:10;top:22px;left:50%;transform:translateX(-50%);display:flex;gap:2px;align-items:center;padding:6px;border-radius:999px;background:rgb(20 20 20/.6);-webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 1px rgb(255 255 255/.08);max-width:calc(100vw - 16px)}
+.nav a{display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;font-size:13px;color:var(--mute);white-space:nowrap;text-decoration:none;transition:color .4s var(--e),background .4s var(--e),transform .4s var(--e)}
+.nav a:hover,.nav a[aria-current]{color:var(--ink);background:rgb(255 255 255/.07)}.nav a:active{transform:scale(.97)}
+.nav .brand{font-weight:700;font-size:15px;color:var(--ink);letter-spacing:-.01em;padding:0 14px 0 16px}.nav .brand:hover{background:none}
+.nav .cta,.nav .cta:hover{background:var(--sig);color:#1a1200;font-weight:600}
+main{position:relative;max-width:1560px;margin:0 auto;padding:0 var(--m)}
+.tag{align-self:flex-start;display:inline-block;padding:7px 14px;border-radius:999px;background:rgb(255 255 255/.06);color:var(--mute);animation:rise .9s var(--e) both}
+h1{font-weight:300;font-size:clamp(30px,4.4vw,64px);letter-spacing:-.035em;line-height:1.08;max-width:20ch;margin-top:26px;overflow-wrap:anywhere;animation:rise .9s var(--e) .08s both}h1 b{font-weight:700;color:var(--sig)}
+h2{font-weight:300;font-size:clamp(30px,4vw,56px);letter-spacing:-.035em;line-height:1.08;overflow-wrap:anywhere}
+h3{font-weight:600;font-size:18px;letter-spacing:-.01em;margin:36px 0 14px}
+.note{color:var(--mute);font-size:15px;max-width:68ch;margin-top:14px}h2+.note{margin-bottom:34px}
+.hero{min-height:100svh;display:flex;flex-direction:column;justify-content:flex-end;padding:120px 0 48px}
+.top{display:flex;flex-direction:column;padding:150px 0 0}.top .fr{margin-top:26px}
+.dial{position:relative;margin-top:clamp(40px,8vh,90px);height:230px;animation:rise 1s var(--e) .18s both}
+.ticks i{position:absolute;bottom:34px;width:1px;height:10px;background:rgb(255 255 255/.22)}.ticks i.big{height:22px;background:rgb(255 255 255/.5)}
+.labs span{position:absolute;bottom:0;transform:translateX(-50%);color:var(--mute);font:500 11px/1.4 var(--mono);letter-spacing:.1em}
+.n{position:absolute;bottom:34px;width:2px;background:linear-gradient(to top,rgb(244 241 234/.9),rgb(244 241 234/.15));transform-origin:bottom;animation:needle 1s var(--e) both;animation-delay:calc(var(--i)*24ms + .2s)}
+.n.lead{width:3px;color:var(--sig);background:linear-gradient(to top,var(--sig),rgb(255 178 36/.2))}
+.n svg{position:absolute;top:-14px;left:50%;width:11px;height:11px;transform:translateX(-50%)}
+.n span{position:absolute;top:-36px;left:50%;transform:translateX(-50%);white-space:nowrap;font:600 12px var(--mono)}
+.n.lead span{font:700 clamp(34px,5vw,72px)/1 Sora,sans-serif;top:auto;bottom:calc(100% + 22px);left:auto;right:-10px;transform:none;letter-spacing:-.05em}
+section{padding-top:clamp(84px,13vh,160px)}
+.bento{display:grid;grid-template-columns:repeat(12,1fr);gap:18px}.s12{grid-column:span 12}.s7{grid-column:span 7}.s5{grid-column:span 5}
+.shell{padding:6px;border-radius:34px;background:var(--shell);box-shadow:inset 0 0 0 1px var(--ring);animation:rise .9s var(--e) both;animation-delay:calc(var(--i,0)*70ms)}
+.core{height:100%;border-radius:28px;background:var(--core);box-shadow:inset 0 1px 1px rgb(255 255 255/.12);padding:clamp(22px,2.6vw,36px);display:flex;flex-direction:column;justify-content:space-between;gap:36px}
+.lab{color:var(--mute);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.big{font-weight:700;font-size:clamp(54px,7vw,112px);letter-spacing:-.05em;line-height:.9;font-variant-numeric:tabular-nums}.big.hot{color:var(--sig)}
+.big small{font:500 13px var(--mono);letter-spacing:0;color:var(--mute);margin-left:10px;overflow-wrap:anywhere}
+.core p{color:var(--mute);max-width:44ch;font-size:15px;margin-top:14px}.core .lab+p{color:var(--ink);margin-top:10px}
+.steps{counter-reset:s;display:grid;gap:26px}.steps li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);color:var(--mute);font-size:15px}.steps li::before{content:"0" counter(s);font:500 12px/1.9 var(--mono);color:var(--sig)}.steps b{color:var(--ink);font-weight:600}
+.filters{display:grid;gap:10px;margin-bottom:26px}.fr{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.pill{position:relative;display:inline-flex}.pill input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.pill span,select,button,.btn{display:inline-flex;align-items:center;min-height:40px;padding:0 16px;border:0;border-radius:999px;font-size:13px;line-height:1.2;background:rgb(255 255 255/.06);color:var(--mute);text-decoration:none;cursor:pointer;transition:background .4s var(--e),color .4s var(--e),transform .4s var(--e)}
+.pill:hover span,select:hover,button:hover,.btn:hover{color:var(--ink)}.pill:active span,button:active,.btn:active{transform:scale(.97)}
+.pill input:checked+span{background:var(--ink);color:#0a0a0a;font-weight:600}.pill input:focus-visible+span{outline:2px solid var(--sig);outline-offset:3px}
+.sel{position:relative;display:inline-flex;max-width:100%}select{-webkit-appearance:none;appearance:none;padding-right:38px;max-width:100%;text-overflow:ellipsis}
+.sel::after{content:"";position:absolute;right:17px;top:50%;width:6px;height:6px;border-right:1.5px solid var(--mute);border-bottom:1.5px solid var(--mute);transform:translateY(-70%) rotate(45deg);pointer-events:none}
+.count{font:500 11px var(--mono);color:var(--mute);margin-left:8px}
+.rows{padding:6px;border-radius:34px;background:var(--shell);box-shadow:inset 0 0 0 1px var(--ring);display:grid;gap:4px}
+.rows>li{display:grid;grid-template-columns:30px minmax(0,1.5fr) minmax(0,1.2fr) 124px minmax(0,.9fr) auto;gap:20px;align-items:center;padding:18px 24px;border-radius:22px;background:var(--core);animation:rise .8s var(--e) both;animation-delay:calc(var(--i,0)*28ms)}
+.rows>li:first-child{border-top-left-radius:28px;border-top-right-radius:28px}.rows>li:last-child{border-bottom-left-radius:28px;border-bottom-right-radius:28px}
+.rows.still>li{animation:none}
+.rows>li.fail{grid-template-columns:minmax(0,1.5fr) minmax(0,1.5fr) auto}
+.rk{font:500 12px var(--mono);color:var(--mute)}
+.who b{display:block;font-weight:600;font-size:17px;letter-spacing:-.01em;overflow-wrap:anywhere}
+.meta{display:flex;gap:7px;align-items:center;font:500 11px/1.5 var(--mono);color:var(--mute);margin-top:4px;overflow-wrap:anywhere}.meta a{color:var(--ink)}.m2{display:block}
+.tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:9px}
+.badge{display:inline-block;font:500 10px/1.3 var(--mono);padding:4px 9px;border-radius:99px;background:rgb(255 255 255/.07);color:var(--ink);white-space:nowrap;flex:none}
+.badge.g::before{content:"✓ "}.badge.w,.badge.c,.badge.d{background:none;box-shadow:inset 0 0 0 1px rgb(244 241 234/.4)}.badge.w::before{content:"! "}.badge.d{color:var(--sig);box-shadow:inset 0 0 0 1px rgb(255 178 36/.5)}
+.ln{height:6px;border-radius:99px;background:rgb(255 255 255/.06);overflow:hidden}.ln i{display:block;height:100%;border-radius:99px;background:rgb(244 241 234/.75);transform-origin:left;transition:transform .7s var(--e)}
+.v{text-align:right}.vn{display:block;font-weight:700;font-size:28px;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}.vu{display:block;font:500 10px var(--mono);color:var(--mute);margin-top:7px}
+.x{font:500 11px/1.75 var(--mono);color:var(--mute)}
+.act{display:flex;flex-direction:column;align-items:flex-end;gap:5px;font:500 11px/1.5 var(--mono);color:var(--mute);white-space:nowrap}.act a{color:var(--ink)}
+.pick{display:inline-flex;align-items:center;gap:8px;min-height:28px;cursor:pointer}.pick:has(:disabled){opacity:.35;cursor:default}
+input[type=checkbox]{width:17px;height:17px;margin:0;flex:none;accent-color:var(--sig)}
+li.lead .vn{color:var(--sig)}li.lead .ln i{background:var(--sig)}
+.cmpbar{position:fixed;z-index:9;left:50%;bottom:20px;transform:translateX(-50%);display:flex;gap:6px;align-items:center;padding:6px 6px 6px 20px;border-radius:999px;font-size:13px;background:rgb(20 20 20/.72);-webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 1px rgb(255 255 255/.1);width:max-content;max-width:calc(100vw - 16px)}
+.cmpbar span{margin-right:10px;min-width:0}.cmpbar .btn{background:var(--sig);color:#1a1200;font-weight:600}.btn[aria-disabled]{background:rgb(255 255 255/.06);color:var(--mute);font-weight:400;cursor:default}
+.facts{margin-top:18px}.facts .core{gap:22px;justify-content:flex-start}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:10px 32px;font-size:14px}dt{font:500 11px/1.9 var(--mono);color:var(--mute)}dd{overflow-wrap:anywhere}
+.card{margin:24px 6px 0;padding:clamp(20px,2.4vw,32px);border-radius:28px;background:var(--core);box-shadow:0 0 0 6px var(--shell),inset 0 1px 1px rgb(255 255 255/.12)}
+.card h3{margin:0 0 6px}.card .sub,.sub{color:var(--mute);font-size:13px}.card .note{margin-top:14px;font-size:13px}
+#out>.sub{margin-top:28px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));gap:24px 30px;margin-top:24px}.grid .card{margin-top:0}
+.picks{margin-top:10px}.picks label{display:flex;align-items:center;gap:12px;min-height:46px;padding:6px 0;font-size:14px;border-top:1px solid var(--ring);cursor:pointer}
+.key li{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 0;font-size:14px}.key i{width:22px;height:6px;border-radius:9px;flex:none}
+.lt{display:inline-block;min-width:22px;text-align:center;border-radius:6px;background:rgb(255 255 255/.08);font:600 11px/22px var(--mono);flex:none}
+.bars{margin-top:16px}.bg{margin-top:16px}.bg:first-child{margin-top:0}.bc{font:500 11px var(--mono);color:var(--mute);margin-bottom:6px}
+.br{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px;align-items:center;min-height:20px}.bk{font:600 11px var(--mono);color:var(--mute)}.bk b{font-weight:600}
+.bt{display:flex;align-items:center;gap:8px;min-width:0}.bar{display:block;flex:none;height:6px;min-width:2px;border-radius:99px}.bv{font:500 11px var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.o0{background:var(--ink)}.o1{background:rgb(244 241 234/.62)}.o2{background:rgb(244 241 234/.4)}.o3{background:rgb(244 241 234/.24)}
+details{margin-top:18px}summary{display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;background:rgb(255 255 255/.06);color:var(--mute);font-size:13px;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}details[open] summary{color:var(--ink)}
+.wrap{overflow-x:auto;margin-top:12px}table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--ring);overflow-wrap:anywhere}th{font:500 11px/1.7 var(--mono);color:var(--mute)}
+.n{text-align:right;font-variant-numeric:tabular-nums}tr.diff th,tr.diff td{background:rgb(255 178 36/.07)}th .badge{margin-left:6px;font-size:9px;padding:3px 7px}
+footer{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;padding:90px 0 110px;color:var(--mute);font-size:13px}
+@keyframes rise{from{opacity:0;transform:translateY(18px)}}@keyframes needle{from{opacity:0;transform:scaleY(0)}}
+@media(max-width:1100px){.rows>li{grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;padding:16px 18px}.rk{display:none}.who{grid-column:1;grid-row:1}.v{grid-column:2;grid-row:1}.ln{grid-column:1/3;grid-row:2}.x{grid-column:1/3;grid-row:3}.act{grid-column:1/3;grid-row:4;flex-direction:row;align-items:center;gap:16px;flex-wrap:wrap}
+.rows>li.fail{grid-template-columns:minmax(0,1fr)}.rows>li.fail>*{grid-column:1;grid-row:auto}}
+@media(max-width:767px){.nav .brand{display:none}.nav a{padding:0 11px;font-size:12.5px;min-height:40px}.hero{min-height:auto;padding:110px 0 30px}.top{padding-top:110px}.dial{height:190px}.n span{display:none}.n.lead span{display:block}.labs span:nth-child(even){display:none}
+.bento{grid-template-columns:minmax(0,1fr);gap:14px}.bento>*{grid-column:auto}dl{grid-template-columns:minmax(0,1fr);gap:2px}dd{margin-bottom:12px}
+.wrap table,.wrap tr,.wrap th,.wrap td{display:block}.wrap tr:first-child{display:none}.wrap tr{padding:10px 0;border-bottom:1px solid var(--ring)}.wrap th,.wrap td{border:0;padding:2px 0;text-align:left}.wrap td{display:flex;gap:12px}.wrap td::before{content:attr(data-l);font:600 11px/1.7 var(--mono);color:var(--mute);min-width:16px}
+.cmpbar{border-radius:26px;flex-wrap:wrap;justify-content:flex-end;padding:10px}.cmpbar span{flex-basis:100%;margin:0 6px 4px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
 "##;
 
 const JS_COMMON: &str = r##"'use strict';
@@ -414,7 +537,6 @@ function el(t,c,x){var e=d.createElement(t);if(c)e.className=c;if(x!=null)e.text
 function clear(e){while(e.firstChild)e.removeChild(e.firstChild)}
 function fmt(v){return v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2)}
 function bname(b){var N={rocm:'ROCm',vulkan:'Vulkan',cpu:'CPU',npu:'NPU'};if(N[b]&&b!=='cpu'&&b!=='npu')return 'llama.cpp · '+N[b];var i=(b||'').lastIndexOf('-'),c=i>0?N[b.slice(i+1)]:null;return c?b.slice(0,i)+' · '+c:(b||'?')}
-function bcls(b){return b==='rocm'?'rocm':b==='vulkan'?'vulkan':'other'}
 function barRow(key,sub,cls,v,max,title){
 var r=el('div','br'),k=el('span','bk'),t=el('span','bt');r.title=title;k.appendChild(el('b',null,key));
 if(sub){k.appendChild(d.createTextNode(' '));k.appendChild(el('span','sub',sub))}
@@ -424,37 +546,35 @@ r.appendChild(k);r.appendChild(t);return r}
 "##;
 
 const JS_INDEX: &str = r##"(function(){
-var f=d.getElementById('f');if(!f)return;
+var f=d.getElementById('f'),list=d.getElementById('rows');if(!f||!list)return;
 d.documentElement.classList.add('js');
-var secs=q(d,'section.model'),count=d.getElementById('count'),cmp=d.getElementById('cmp'),cmpt=d.getElementById('cmpt'),go=d.getElementById('cmpgo'),boxes=q(d,'input.pk'),E=f.elements;
-var M={tps:{dir:-1,h:'Tokens per second',n:'One user, 2,048 tokens in and 256 out. Higher is better.',u:'tokens/s'},
-ttft:{dir:1,h:'Wait for the first token, seconds',n:'One user, 2,048 tokens in and 256 out. Lower is better.',u:'s'},
-peak:{dir:-1,h:'Peak total tokens per second',n:'Summed over all clients, at the client count where it was highest. Higher is better.',u:'tokens/s'}};
+var items=q(list,'li'),count=d.getElementById('count'),empty=d.getElementById('empty'),cmp=d.getElementById('cmp'),cmpt=d.getElementById('cmpt'),go=d.getElementById('cmpgo'),boxes=q(d,'input.pk'),E=f.elements;
+var still=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches||!list.animate;
+var M={tps:{dir:-1,u:'tokens/s'},ttft:{dir:1,u:'s to first word'},peak:{dir:-1,u:'tokens/s in total'}};
 var KEYS=['model','backend','gpu','sort'];
-function at(tr,k){return tr.getAttribute('data-'+k)||''}
-function nm(tr,k){var v=parseFloat(at(tr,k));return isFinite(v)?v:null}
-function apply(){
-var sort=E.sort.value,key=M[sort]?sort:'tps',m=M[key],shown=0,total=0;
-secs.forEach(function(sec){
-var tb=sec.querySelector('tbody'),trs=q(tb,'tr'),off=!!E.model.value&&at(sec,'model')!==E.model.value,vis=[];
-total+=trs.length;sec.hidden=off;
-trs.forEach(function(tr){var ok=!off&&(!E.backend.value||at(tr,'backend')===E.backend.value)&&(!E.gpu.value||at(tr,'gpu')===E.gpu.value)&&(!E.verified.checked||at(tr,'verified')==='1');tr.hidden=!ok;if(ok)vis.push(tr)});
+function at(e,k){return e.getAttribute('data-'+k)||''}
+function nm(e,k){var v=parseFloat(at(e,k));return isFinite(v)?v:null}
+function apply(move){
+var model=E.model.value,backend=E.backend.value,gpu=E.gpu.value,sort=E.sort.value,key=M[sort]?sort:'tps',m=M[key],vis=[],max=0,was=null;
+if(move&&!still){list.classList.add('still');was=items.map(function(e){return e.hidden?null:e.getBoundingClientRect()})}
+items.forEach(function(e){var ok=(!model||at(e,'model')===model)&&(!backend||at(e,'backend')===backend)&&(!gpu||at(e,'gpu')===gpu)&&(!E.verified.checked||at(e,'verified')==='1');e.hidden=!ok;if(ok)vis.push(e)});
 vis.sort(function(a,b){
 if(sort==='date'){var x=at(a,'date'),y=at(b,'date');if(x!==y)return x<y?1:-1}
 else{var p=nm(a,key),r=nm(b,key);if(p!==r){if(p==null)return 1;if(r==null)return -1;return(p-r)*m.dir}}
 return(nm(b,'tps')||0)-(nm(a,'tps')||0)});
-vis.forEach(function(tr,i){tb.appendChild(tr);tr.querySelector('.rk').textContent=String(i+1)});
-var items=vis.filter(function(tr){return nm(tr,key)!=null}).slice(0,10),max=0,box=sec.querySelector('.bars'),more=sec.querySelector('.more');
-items.forEach(function(tr){max=Math.max(max,nm(tr,key))});
-clear(box);
-items.forEach(function(tr){var v=nm(tr,key),b=at(tr,'backend'),g=at(tr,'gpu'),sub=[at(tr,'system'),bname(b)].filter(Boolean).join(' · ');
-box.appendChild(barRow(g,sub,bcls(b),v,max,g+', '+sub+': '+fmt(v)+' '+m.u))});
-sec.querySelector('.ct').textContent=m.h;sec.querySelector('.cn').textContent=m.n;
-more.hidden=vis.length<=10;more.textContent='Top 10 of '+vis.length+'. The table lists all.';
-sec.querySelector('.chart').hidden=!items.length;sec.querySelector('.empty').hidden=vis.length>0;
-shown+=vis.length});
-count.textContent='Showing '+shown+' of '+total+' result'+(total===1?'':'s');
+vis.forEach(function(e){var v=nm(e,key);if(v!=null)max=Math.max(max,v)});
+vis.forEach(function(e,i){var v=nm(e,key);list.appendChild(e);
+e.querySelector('.rk').textContent=(i<9?'0':'')+(i+1);e.querySelector('.vn').textContent=v==null?'–':fmt(v);e.querySelector('.vu').textContent=m.u;
+e.querySelector('.ln i').style.transform='scaleX('+(v!=null&&max>0?(v/max).toFixed(4):'0')+')';
+if(i===0)e.classList.add('lead');else e.classList.remove('lead')});
+empty.hidden=vis.length>0;
+count.textContent=vis.length===items.length?'':vis.length+' of '+items.length+' shown';
+if(was){var H=window.innerHeight;items.forEach(function(e,i){if(e.hidden)return;var b=e.getBoundingClientRect(),o=was[i];
+if((b.bottom<0||b.top>H)&&(!o||o.bottom<0||o.top>H))return;
+var dy=o?o.top-b.top:16;if(o&&!dy)return;
+e.animate([{transform:'translateY('+dy+'px)',opacity:o?1:0},{transform:'none',opacity:1}],{duration:520,easing:'cubic-bezier(.32,.72,0,1)'})})}
 }
+function set(k,v){var c=E[k],i;if(c.options){for(i=0;i<c.options.length;i++)if(c.options[i].value===v)c.selectedIndex=i}else q(f,'input[name="'+k+'"]').forEach(function(r){if(r.value===v)r.checked=true})}
 function save(){
 var p=[];KEYS.forEach(function(k){var v=E[k].value;if(v&&!(k==='sort'&&v==='tps'))p.push(k+'='+encodeURIComponent(v))});
 if(E.verified.checked)p.push('verified=1');
@@ -463,24 +583,23 @@ try{history.replaceState(null,'',p.length?'#'+p.join('&'):location.pathname+loca
 function load(){
 var h=location.hash.slice(1);if(h.indexOf('=')<0)return;
 h.split('&').forEach(function(kv){var i=kv.indexOf('='),k=kv.slice(0,i),v;try{v=decodeURIComponent(kv.slice(i+1))}catch(e){return}
-if(k==='verified')E.verified.checked=v==='1';
-else if(KEYS.indexOf(k)>=0){for(var j=0;j<E[k].options.length;j++)if(E[k].options[j].value===v)E[k].selectedIndex=j}});
+if(k==='verified')E.verified.checked=v==='1';else if(KEYS.indexOf(k)>=0)set(k,v)});
 }
 function picked(){
 var on=boxes.filter(function(b){return b.checked}),model=on.length?on[0].getAttribute('data-model'):null;
 boxes.forEach(function(b){b.disabled=!b.checked&&(on.length>=4||(model!==null&&b.getAttribute('data-model')!==model))});
 cmp.hidden=!on.length;
-cmpt.textContent=on.length+' selected'+(on.length<2?'. Pick two to four results of the same model.':' · '+model);
+cmpt.textContent=on.length+' selected'+(on.length<2?'. Pick two to four of the same model.':' · '+model);
 if(on.length>=2){go.setAttribute('href','compare.html#r='+on.map(function(b){return encodeURIComponent(b.value)}).join(','));go.removeAttribute('aria-disabled')}
 else{go.removeAttribute('href');go.setAttribute('aria-disabled','true')}
 }
 f.addEventListener('submit',function(e){e.preventDefault()});
-f.addEventListener('change',function(){apply();save()});
-d.getElementById('reset').addEventListener('click',function(){f.reset();apply();save()});
+f.addEventListener('change',function(){apply(true);save()});
+d.getElementById('reset').addEventListener('click',function(){f.reset();apply(true);save()});
 d.getElementById('cmpx').addEventListener('click',function(){boxes.forEach(function(b){b.checked=false});picked()});
 boxes.forEach(function(b){b.addEventListener('change',picked)});
-window.addEventListener('hashchange',function(){if(location.hash.indexOf('=')>=0){f.reset();load();apply()}});
-load();apply();picked();
+window.addEventListener('hashchange',function(){if(location.hash.indexOf('=')>=0){f.reset();load();apply(true)}});
+load();apply(false);picked();
 })();"##;
 
 const JS_COMPARE: &str = r##"(function(){
@@ -501,7 +620,7 @@ if(m){try{ids=decodeURIComponent(m[1]).split(',')}catch(e){}}
 ids.forEach(function(id){var r=byId[id];if(r&&got.indexOf(r)<0&&got.length<4&&(!got.length||r.model===got[0].model))got.push(r)});
 return got}
 function save(){try{history.replaceState(null,'',sel.length?'#r='+sel.map(function(r){return encodeURIComponent(r.id)}).join(','):location.pathname+location.search)}catch(e){}}
-function shade(i){var n=0;for(var j=0;j<i;j++)if(sel[j].backend===sel[i].backend)n++;return bcls(sel[i].backend)+(n?' o'+Math.min(n,3):'')}
+function shade(i){return 'o'+i}
 function picker(){
 clear(pl);
 rows.filter(function(r){return r.model===pm.value}).sort(function(a,b){return(b.tokens_per_second||0)-(a.tokens_per_second||0)}).forEach(function(r){
@@ -512,7 +631,7 @@ ph.textContent=sel.length+' of 4 selected. Pick two to four results.';
 }
 function table(head,body,marks){
 var w=el('div','wrap'),t=el('table'),tr=el('tr');head.forEach(function(h,i){tr.appendChild(el('th',i&&!marks?'n':null,h))});t.appendChild(tr);
-body.forEach(function(row,ri){var tr=el('tr',marks&&marks[ri]?'diff':null);row.forEach(function(c,i){var e;if(i===0){e=el('th',null,c);e.scope='row';if(marks&&marks[ri]){e.appendChild(d.createTextNode(' '));e.appendChild(el('span','badge d','differs'))}}else e=el('td',marks?null:'n',c);tr.appendChild(e)});t.appendChild(tr)});
+body.forEach(function(row,ri){var tr=el('tr',marks&&marks[ri]?'diff':null);row.forEach(function(c,i){var e;if(i===0){e=el('th',null,c);e.scope='row';if(marks&&marks[ri]){e.appendChild(d.createTextNode(' '));e.appendChild(el('span','badge d','differs'))}}else{e=el('td',marks?null:'n',c);e.setAttribute('data-l',head[i])}tr.appendChild(e)});t.appendChild(tr)});
 w.appendChild(t);return w}
 function chart(title,note,unit,cats,get){
 var card=el('div','card chart'),box=el('div','bars'),max=0,vals=cats.map(function(c){return sel.map(function(r){var v=get(r,c.k);return typeof v==='number'&&isFinite(v)?v:null})});

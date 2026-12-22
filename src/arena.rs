@@ -324,6 +324,10 @@ pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
         }
     }
     flag_outliers(&mut rows);
+    fs::create_dir_all(output.join("fonts"))?;
+    for (name, bytes) in site::FILES {
+        fs::write(output.join(name), bytes)?;
+    }
     fs::write(output.join("index.html"), site::index(&rows, &failed, accepted))?;
     fs::write(output.join("machines.html"), site::machines(&rows, &failed))?;
     fs::write(output.join("compare.html"), site::compare(&rows))?;
@@ -423,7 +427,7 @@ mod tests {
         assert!(rejected.iter().any(|r| r.starts_with("renamed.json") && r.contains("must keep the name")), "{rejected:?}");
         let html = fs::read_to_string(output.join("index.html")).unwrap();
         assert!(html.find("55.5").unwrap() < html.find("40.0").unwrap(), "faster run ranks first");
-        assert!(html.contains("out_of_memory") && html.contains("120 <span class=sub>at 8") && html.matches("verified</span>").count() == 1);
+        assert!(html.contains("out_of_memory") && html.contains("120 t/s with 8 users") && html.matches("verified</span>").count() == 1);
         assert!(html.contains("Radeon &lt;8050S&gt;") && !html.contains("<8050S>"));
         assert!(output.join("runs/20261221T000000Z-abcdx.html").is_file(), "page name is reduced to safe characters");
         let _ = fs::remove_dir_all(dir);
