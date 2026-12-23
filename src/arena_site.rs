@@ -358,8 +358,8 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
 }
 
 const ADD: &str = "<section id=add><h2>Add a result</h2><div class=bento><div class=\"shell s7\"><div class=core><ol class=steps>\
-<li><b>Run.</b> On the machine, run <code>amd-ai-bench run</code>. The quick preset is enough for a row here; <code>--preset standard</code> adds long inputs, more clients and a sustained load.</li>\
-<li><b>Submit.</b> Run <code>amd-ai-bench submit &lt;run folder&gt;</code>. It checks the run, writes the submission file into that folder and prints its name. Nothing is uploaded.</li>\
+<li><b>Run.</b> On the machine, run <code>aab run</code>. The quick preset is enough for a row here; <code>--preset standard</code> adds long inputs, more clients and a sustained load.</li>\
+<li><b>Submit.</b> Run <code>aab submit &lt;run folder&gt;</code>. It checks the run, writes the submission file into that folder and prints its name. Nothing is uploaded.</li>\
 <li><b>Pull request.</b> Add the file, under the name it was given, to <code>submissions/</code> on the <code>arena-data</code> branch and open a pull request against that branch. Only runs with the default settings are listed. A check validates the file; once merged, the site rebuilds.</li>\
 </ol></div></div><div class=\"shell s5\"><div class=core><div><span class=\"mono lab\">In the file</span><p>The machine model, BIOS, kernel and driver versions, and the measurements with a digest of the request records.</p></div>\
 <div><span class=\"mono lab\">Not in the file</span><p>No host name, no serial number, no user name. It is a plain JSON file, so you can read it before sending it. Everything on the <code>arena-data</code> branch is public.</p></div></div></div></div>\

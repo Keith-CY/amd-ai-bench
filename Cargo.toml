@@ -21,8 +21,9 @@ include = [
     "/LICENSE",
 ]
 
+# The command is `aab`; the package keeps the full name.
 [[bin]]
-name = "amd-ai-bench"
+name = "aab"
 path = "src/main.rs"
 
 # Pure-Rust dependencies only, so the tool builds on a machine without a C compiler.

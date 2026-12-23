@@ -102,7 +102,7 @@ fn view(p: &Page, a: &RunArgs, gpu: &str, checks: &[(u8, String)]) -> PlanView {
 
 /// The command line that gives the same run without the page.
 fn command(p: &Page, a: &RunArgs) -> String {
-    let mut c = format!("amd-ai-bench run --yes --preset {}", a.preset.name());
+    let mut c = format!("aab run --yes --preset {}", a.preset.name());
     let pinned: Vec<&str> = p.pinned.iter().filter(|m| m.1).map(|m| m.0.id.as_str()).collect();
     if !pinned.is_empty() {
         c.push_str(&format!(" --models {}", pinned.join(",")));

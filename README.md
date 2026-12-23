@@ -4,6 +4,8 @@ A single binary that benchmarks local AI on AMD Radeon and Ryzen AI systems runn
 
 ## Install
 
+The command is `aab`.
+
 ~~~sh
 cargo install amd-ai-bench --locked                # from crates.io
 brew install Keith-CY/tap/amd-ai-bench             # Homebrew, on Linux or macOS
@@ -13,32 +15,32 @@ nix profile install github:Keith-CY/amd-ai-bench   # Nix, installed
 
 Each [release](https://github.com/Keith-CY/amd-ai-bench/releases) also carries a static Linux x86_64 binary with a checksum. On NixOS, add the flake as an input and put `inputs.amd-ai-bench.packages.${pkgs.system}.default` in `environment.systemPackages`.
 
-Measuring needs Linux on an AMD machine. On other systems the tool still builds the board, shows a finished run and previews the dashboard (`amd-ai-bench demo`).
+Measuring needs Linux on an AMD machine. On other systems the tool still builds the board, shows a finished run and previews the dashboard (`aab demo`).
 
 ## Use
 
 ~~~sh
-amd-ai-bench probe                 # firmware, kernel, memory split, GPU, sensors
-amd-ai-bench models                # pinned models and whether each fits
-amd-ai-bench run                   # quick preset: about ten minutes per model
-amd-ai-bench run --preset standard # longer rounds, concurrency to 32, long inputs, soak, llama-bench
-amd-ai-bench run --tests openloop,conversation   # opt-in: fixed arrival rates, one growing chat
-amd-ai-bench run --models quant    # both precisions of the same model, compared in the report
-amd-ai-bench run --tests image --image-only      # image generation with stable-diffusion.cpp, ROCm and Vulkan
-amd-ai-bench run --tests sweep                   # thread counts and batch sizes, and a CPU-only baseline
-amd-ai-bench run --endpoint http://localhost:11434/v1   # measure a server you started: Ollama, FastFlowLM, vLLM, ...
-amd-ai-bench run --model ~/models/my-model-Q4_K_M.gguf   # your own GGUF file (first part of a split model); repeatable
-amd-ai-bench run --model hf:<owner>/<repo>:Q4_K_M        # or one from Hugging Face; also hf:<owner>/<repo>/<file.gguf>
-amd-ai-bench run --engine-dir ~/llama.cpp/build/bin --engine-backend vulkan   # your own llama.cpp build: vulkan, rocm or cpu
-amd-ai-bench engines               # servers already running on this machine: Ollama, LM Studio, vLLM, llama.cpp, ...
-amd-ai-bench run --theme quiet                   # dashboard look: panel (default), quiet or score; --ui off prints plain lines
-amd-ai-bench demo                                # preview the dashboard with made-up numbers, no GPU needed
-amd-ai-bench run --yes                           # skip the page that shows the plan (models, engines, time) before a run
-amd-ai-bench run --also-endpoint http://localhost:11434/v1   # after the built-in engines, also measure a server you started
-amd-ai-bench status                              # one line about the run in progress; `watch` follows it read-only, `top` shows only the GPU counters
-amd-ai-bench summary <run folder>  # show a finished run's summary page again; rewrites card.svg and table.md
-amd-ai-bench submit <run folder>   # check a run and write its arena submission file; uploads nothing
-amd-ai-bench arena <submissions> <site>   # build the static leaderboard
+aab probe                 # firmware, kernel, memory split, GPU, sensors
+aab models                # pinned models and whether each fits
+aab run                   # quick preset: about ten minutes per model
+aab run --preset standard # longer rounds, concurrency to 32, long inputs, soak, llama-bench
+aab run --tests openloop,conversation   # opt-in: fixed arrival rates, one growing chat
+aab run --models quant    # both precisions of the same model, compared in the report
+aab run --tests image --image-only      # image generation with stable-diffusion.cpp, ROCm and Vulkan
+aab run --tests sweep                   # thread counts and batch sizes, and a CPU-only baseline
+aab run --endpoint http://localhost:11434/v1   # measure a server you started: Ollama, FastFlowLM, vLLM, ...
+aab run --model ~/models/my-model-Q4_K_M.gguf   # your own GGUF file (first part of a split model); repeatable
+aab run --model hf:<owner>/<repo>:Q4_K_M        # or one from Hugging Face; also hf:<owner>/<repo>/<file.gguf>
+aab run --engine-dir ~/llama.cpp/build/bin --engine-backend vulkan   # your own llama.cpp build: vulkan, rocm or cpu
+aab engines               # servers already running on this machine: Ollama, LM Studio, vLLM, llama.cpp, ...
+aab run --theme quiet                   # dashboard look: panel (default), quiet or score; --ui off prints plain lines
+aab demo                                # preview the dashboard with made-up numbers, no GPU needed
+aab run --yes                           # skip the page that shows the plan (models, engines, time) before a run
+aab run --also-endpoint http://localhost:11434/v1   # after the built-in engines, also measure a server you started
+aab status                              # one line about the run in progress; `watch` follows it read-only, `top` shows only the GPU counters
+aab summary <run folder>  # show a finished run's summary page again; rewrites card.svg and table.md
+aab submit <run folder>   # check a run and write its arena submission file; uploads nothing
+aab arena <submissions> <site>   # build the static leaderboard
 ~~~
 
 With `--endpoint` the tool measures the model a local server is hosting, so any engine and any model can be compared on the same machine. The server must be on this machine and report token counts. The engine is recognised where it can be (llama.cpp, Ollama, FastFlowLM, LM Studio, vLLM); `--endpoint-name` names it otherwise, and `--endpoint-channel rocm|vulkan|cpu|npu` says how it reaches the hardware. A result is listed as engine and channel, for example `ollama · ROCm` or `fastflowlm · NPU`. What the tool cannot read from another engine's log is shown as that engine's own claim, not as a verified fact.
@@ -77,7 +79,7 @@ A model on the NPU has its own counters. The NPU has no load figure, so the view
 
 ![The NPU view](docs/screenshots/npu.png)
 
-After a run: the comparison, what is worth saying about it, and the files. `amd-ai-bench summary <run folder>` shows this page again.
+After a run: the comparison, what is worth saying about it, and the files. `aab summary <run folder>` shows this page again.
 
 ![The summary page](docs/screenshots/summary.png)
 
@@ -85,7 +87,7 @@ After a run: the comparison, what is worth saying about it, and the files. `amd-
 
 ![The share card](docs/screenshots/card.png)
 
-The last two pictures use the made-up numbers of `amd-ai-bench demo`. A narrow or upright window gets the same boxes one under another, and `--theme score` and `--theme quiet` are two other looks ([score](docs/screenshots/theme-score.png), [quiet](docs/screenshots/theme-quiet.png)):
+The last two pictures use the made-up numbers of `aab demo`. A narrow or upright window gets the same boxes one under another, and `--theme score` and `--theme quiet` are two other looks ([score](docs/screenshots/theme-score.png), [quiet](docs/screenshots/theme-quiet.png)):
 
 ![The dashboard in a narrow window](docs/screenshots/narrow.png)
 

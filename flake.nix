@@ -28,11 +28,13 @@
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;
+          # Some tests write under the home folder, which the build sandbox does not have.
+          preCheck = "export HOME=$(mktemp -d)";
           meta = {
             description = manifest.description;
             homepage = manifest.homepage;
             license = pkgs.lib.licenses.mit;
-            mainProgram = "amd-ai-bench";
+            mainProgram = "aab";
             platforms = pkgs.lib.platforms.unix;
           };
         };
@@ -42,7 +44,7 @@
       apps = each (pkgs: rec {
         amd-ai-bench = {
           type = "app";
-          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/amd-ai-bench";
+          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/aab";
         };
         default = amd-ai-bench;
       });

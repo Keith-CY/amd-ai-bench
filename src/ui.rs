@@ -1318,7 +1318,7 @@ pub fn top() {
     }
     loop {
         let lines = STATE.lock().unwrap().as_ref().map(|s| {
-            let mut l = vec![pad(" {r:◆} {b:amd-ai-bench top}  {d:the GPU counters this machine reports, once a second}", 80), String::new()];
+            let mut l = vec![pad(" {r:◆} {b:aab top}  {d:the GPU counters this machine reports, once a second}", 80), String::new()];
             l.extend(boxed(" gpu ", "", gpu_lines(s, 40), 80, 4));
             l.push(pad(" {k: q } {d:quit}", 80));
             l

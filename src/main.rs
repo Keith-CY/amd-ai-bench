@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 const ARENA_REPO: &str = "https://github.com/Keith-CY/amd-ai-bench";
 
 #[derive(Parser)]
-#[command(version, about = "Local AI benchmark for AMD Radeon and Ryzen AI systems on Linux")]
+#[command(name = "aab", version, about = "Local AI benchmark for AMD Radeon and Ryzen AI systems on Linux")]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,

@@ -594,7 +594,7 @@ pub fn show_summary(doc: &Value, out: &Path, with_site: bool) {
                 copied = true;
             }
             Some(b'k') => extra = card_lines(doc, with_site),
-            Some(b's') => extra = vec![format!(" {{d:run}} {{b:amd-ai-bench submit {}}} {{d:to check this run and write its arena file; nothing is uploaded}}", clean(&out.display().to_string()))],
+            Some(b's') => extra = vec![format!(" {{d:run}} {{b:aab submit {}}} {{d:to check this run and write its arena file; nothing is uploaded}}", clean(&out.display().to_string()))],
             Some(b'q') | Some(b'\n') | Some(b'\r') | Some(27) | None => break,
             _ => {}
         }

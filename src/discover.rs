@@ -101,7 +101,7 @@ pub fn running() -> Vec<Found> {
     scan(&PORTS).into_iter().filter_map(|p| p.found).collect()
 }
 
-/// One line per port for `amd-ai-bench engines`. `dim` wraps the quiet lines in grey.
+/// One line per port for `aab engines`. `dim` wraps the quiet lines in grey.
 pub fn lines(probes: &[Probe], dim: bool) -> Vec<String> {
     let quiet = |text: String| if dim { format!("\x1b[2m{text}\x1b[0m") } else { text };
     probes
