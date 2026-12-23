@@ -268,6 +268,9 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
     if with_quality {
         steps.push("quality");
     }
+    if crate::replay::options().is_some() {
+        steps.push("replay");
+    }
     crate::ui::cell(place.0, place.1, shown, &crate::report::backend_label(&t.engine), &steps);
     let outcome = (|| -> Result<()> {
         crate::ui::step("size prompts");
@@ -377,6 +380,12 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
             crate::say!("  {tag} quality: {}/{} correct, {} wrong, {} unparseable, {} failed requests", o["correct"], o["items"], o["wrong"], o["unparseable"], o["request_failed"]);
             crate::ui::result(&format!("{}/{}", o["correct"], o["items"]), true);
             cell["quality"] = q;
+        }
+        if let Some(o) = crate::replay::options() {
+            crate::ui::step("replay");
+            let r = crate::replay::run_at(&client::chat_url(t.port, &t.profile), &t.profile, o, records);
+            crate::ui::result(&crate::screens::brief("replay", &r), r["status"] == "complete");
+            cell["replay"] = r;
         }
         Ok(())
     })();

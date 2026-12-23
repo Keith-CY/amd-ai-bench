@@ -459,6 +459,7 @@ pub fn render(doc: &Value) -> String {
 
     h.push_str(&crate::openloop::section(&cells, &models));
     h.push_str(&crate::conversation::section(&cells, &models));
+    h.push_str(&crate::replay::section(&cells, &models));
     h.push_str(&crate::quant::section(&cells));
     h.push_str(&quality_section(&cells, &models));
 

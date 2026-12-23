@@ -241,6 +241,19 @@ fn stream_inner(url: &str, payload: &Value, timeout: Duration, origin: Instant) 
                 text.push_str(content);
                 any_text = true;
             }
+            // A reply that calls a tool carries no text; its call is the output.
+            for call in delta["tool_calls"].as_array().into_iter().flatten() {
+                let (name, arguments) = (call["function"]["name"].as_str().unwrap_or(""), call["function"]["arguments"].as_str().unwrap_or(""));
+                if !name.is_empty() || !arguments.is_empty() {
+                    if content.is_empty() && reasoning.is_empty() {
+                        marks.push(stamp);
+                    }
+                    first_output.get_or_insert(stamp);
+                    hasher.update(name.as_bytes());
+                    hasher.update(arguments.as_bytes());
+                    any_text = true;
+                }
+            }
             if let Some(f) = choice["finish_reason"].as_str() {
                 r.finish_reason = Some(f.to_string());
             }

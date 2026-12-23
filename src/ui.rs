@@ -33,6 +33,15 @@ static SLOT_TARGET: [AtomicU32; SLOTS] = [ZERO32; SLOTS];
 /// 0 idle, 1 waiting for the first token, 2 writing.
 static SLOT_STATE: [AtomicU8; SLOTS] = [ZERO8; SLOTS];
 static SHOW_TEXT: AtomicBool = AtomicBool::new(true);
+/// Set while a test sends the user's own requests: reply text is not shown, whatever the toggle says.
+static PRIVATE_TEXT: AtomicBool = AtomicBool::new(false);
+
+pub fn private_text(on: bool) {
+    PRIVATE_TEXT.store(on, Relaxed);
+    if let Ok(mut t) = TEXT.lock() {
+        t.clear();
+    }
+}
 static STOP_AFTER_CELL: AtomicBool = AtomicBool::new(false);
 static QUIT: AtomicBool = AtomicBool::new(false);
 /// Only a real run publishes its state for `status` and `watch`; a viewer must never overwrite it.
@@ -176,7 +185,7 @@ pub fn chunk(text: &str) {
     CHUNKS.fetch_add(1, Relaxed);
     SLOT_CHUNKS[i].fetch_add(1, Relaxed);
     SLOT_STATE[i].store(2, Relaxed);
-    if i == 0 && SHOW_TEXT.load(Relaxed) {
+    if i == 0 && SHOW_TEXT.load(Relaxed) && !PRIVATE_TEXT.load(Relaxed) {
         if let Ok(mut t) = TEXT.try_lock() {
             t.push_str(text);
             if t.len() > 2048 {

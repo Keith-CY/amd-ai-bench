@@ -1,6 +1,6 @@
 [package]
 name = "amd-ai-bench"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "Local AI benchmark for AMD Radeon and Ryzen AI systems on Linux"
 license = "MIT"

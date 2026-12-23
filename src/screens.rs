@@ -143,6 +143,7 @@ pub fn brief(name: &str, v: &Value) -> String {
         "sustained" => v["retention"].as_f64().map(|r| format!("{:.0}% kept", r * 100.0)),
         "context" => largest(v).and_then(|(k, e)| Some(format!("{}k {:.1}s", k / 1024, e["cold"]["time_to_first_token"]["median"].as_f64()?))),
         "conversation" => v["turns"].as_array().and_then(|t| t.last()).and_then(|t| Some(format!("{:.2} s", t["time_to_first_token"]["median"].as_f64()?))),
+        "replay" => v["scenarios"][0]["requests_per_minute"].as_f64().map(|r| format!("{r:.1}/min")),
         "llamabench" => v["results"]["tg128"]["tokens_per_second"].as_f64().map(|t| format!("{t:.1}")),
         "sweep" => v["fastest_generation"]["generate_tokens_per_second"].as_f64().map(|t| format!("{t:.1} best")),
         _ => None,

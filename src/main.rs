@@ -14,6 +14,7 @@ mod gguf;
 mod load;
 mod metrics;
 mod openloop;
+mod replay;
 mod planner;
 mod plot;
 mod quant;
@@ -182,6 +183,20 @@ struct RunArgs {
     /// file with one number of seconds per line
     #[arg(long, value_name = "FILE")]
     trace: Option<PathBuf>,
+    /// Replay your own requests: a file with one chat-completions request body per line, as your
+    /// application sent it. They are sent unchanged and timed. Only sizes, times and a checksum
+    /// of each reply are kept; the requests and replies are not stored or shown
+    #[arg(long, value_name = "FILE")]
+    replay: Option<PathBuf>,
+    /// With --replay: how many requests to send at a time, one pass over the file for each
+    #[arg(long, value_name = "N,N", default_value = "1,4")]
+    replay_concurrency: String,
+    /// With --replay: seconds to pause between requests, one pass for each
+    #[arg(long, value_name = "S,S", default_value = "0")]
+    replay_gap: String,
+    /// With --replay: use only the first so many requests of the file
+    #[arg(long, value_name = "N")]
+    replay_limit: Option<usize>,
     /// What counts as fast enough, in seconds: first token, gap between tokens, whole request.
     /// Default 3,0.08,25
     #[arg(long, value_parser = metrics::parse_slo, value_name = "A,B,C")]
@@ -559,6 +574,15 @@ fn run(mut a: RunArgs) -> Result<()> {
         None => None,
     };
     openloop::set_options(openloop::Options { arrival: a.arrival, trace });
+    if let Some(path) = &a.replay {
+        // Errors name the line that is wrong, never what it says.
+        let bytes = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let requests = replay::read(&String::from_utf8_lossy(&bytes), a.replay_limit).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+        let concurrency = replay::parse_list::<u32>(&a.replay_concurrency, "--replay-concurrency").map_err(anyhow::Error::msg)?;
+        let gaps = replay::parse_list::<f64>(&a.replay_gap, "--replay-gap").map_err(anyhow::Error::msg)?;
+        say!("Replay: {} requests, {} passes. Replies are not stored or shown.", requests.len(), concurrency.len() * gaps.len());
+        replay::set_options(replay::Options { requests, sha256: replay::file_sha256(&bytes), concurrency, gaps });
+    }
     if let Some(url) = a.endpoint.clone() {
         return run_endpoint(&a, &url, probe, gpu);
     }
@@ -651,7 +675,7 @@ fn run(mut a: RunArgs) -> Result<()> {
     // The engine's own benchmark is a second program; a folder the user gave may not hold it.
     let bench = own_engine.as_ref().map_or(true, |e| e.has_bench);
     let mut step_names = vec!["load", "speed"];
-    for (on, name) in [(!a.no_concurrency, "several users"), (wanted_std("llamabench") && bench, "engine bench"), (has("sweep") && bench, "settings scan"), (wanted_std("context"), "long input"), (has("quality"), "quality"), (wanted_std("sustained"), "soak"), (has("conversation"), "chat"), (has("openloop"), "open loop")] {
+    for (on, name) in [(!a.no_concurrency, "several users"), (wanted_std("llamabench") && bench, "engine bench"), (has("sweep") && bench, "settings scan"), (wanted_std("context"), "long input"), (has("quality"), "quality"), (wanted_std("sustained"), "soak"), (has("conversation"), "chat"), (replay::options().is_some(), "replay"), (has("openloop"), "open loop")] {
         if on {
             step_names.push(name);
         }
@@ -727,6 +751,10 @@ fn run(mut a: RunArgs) -> Result<()> {
                     if a.tests.iter().any(|t| t == "conversation") {
                         ui::step("chat");
                         extra("conversation", conversation::conversation(&ctx, &tag_of(model_id, backend), &mut records));
+                    }
+                    if replay::options().is_some() {
+                        ui::step("replay");
+                        extra("replay", replay::replay(&ctx, &tag_of(model_id, backend), &mut records));
                     }
                     if !bench {
                         for name in ["llamabench", "sweep"].into_iter().filter(|n| if *n == "sweep" { a.tests.iter().any(|t| t == "sweep") } else { wanted("llamabench") }) {
