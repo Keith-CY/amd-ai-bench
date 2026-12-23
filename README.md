@@ -33,6 +33,7 @@ aab run --model ~/models/my-model-Q4_K_M.gguf   # your own GGUF file (first part
 aab run --model hf:<owner>/<repo>:Q4_K_M        # or one from Hugging Face; also hf:<owner>/<repo>/<file.gguf>
 aab run --engine-dir ~/llama.cpp/build/bin --engine-backend vulkan   # your own llama.cpp build: vulkan, rocm or cpu
 aab run --replay requests.jsonl                  # time your own recorded requests; only sizes, times and reply checksums are kept
+aab ladder results/ ladder.html                  # rank the replay results kept in a folder, one board per request file
 aab engines               # servers already running on this machine: Ollama, LM Studio, vLLM, llama.cpp, ...
 aab run --theme quiet                   # dashboard look: panel (default), quiet or score; --ui off prints plain lines
 aab demo                                # preview the dashboard with made-up numbers, no GPU needed
@@ -47,6 +48,8 @@ aab arena <submissions> <site>   # build the static leaderboard
 With `--endpoint` the tool measures the model a local server is hosting, so any engine and any model can be compared on the same machine. The server must be on this machine and report token counts. The engine is recognised where it can be (llama.cpp, Ollama, FastFlowLM, LM Studio, vLLM); `--endpoint-name` names it otherwise, and `--endpoint-channel rocm|vulkan|cpu|npu` says how it reaches the hardware. A result is listed as engine and channel, for example `ollama · ROCm` or `fastflowlm · NPU`. What the tool cannot read from another engine's log is shown as that engine's own claim, not as a verified fact.
 
 `--replay` takes a file with one chat-completions request body per line, as an application sent it, and sends the requests unchanged: one after another, then several at a time (`--replay-concurrency 1,4`), optionally with a pause between them (`--replay-gap 0,10`). It reports requests a minute, the wait for the first word, tokens a second, how much input the engine reused, and whether two engines gave the same reply. The requests and replies are not stored and not shown on the dashboard; results hold sizes, times and a checksum of each reply. It works with the built-in engines and with `--endpoint`. These figures describe your file, so compare them with each other, not with the fixed tests. [docs/replay-example.jsonl](docs/replay-example.jsonl) is a made-up file of twelve requests to try it with.
+
+`aab ladder <folder> <page.html>` reads every `result.json` under a folder and writes one page that ranks them, with the same table in Markdown beside it. Results are grouped by the request file's checksum and never compared across files; within a group there is one row per machine, model and engine, the newest run winning. Give the file a name for the page with `--replay-name` when you run it. The page loads nothing from the network, so it can live in a private repository.
 
 ### What a run looks like
 

@@ -13,6 +13,7 @@ mod estimate;
 mod gguf;
 mod load;
 mod metrics;
+mod ladder;
 mod openloop;
 mod replay;
 mod planner;
@@ -84,6 +85,14 @@ enum Cmd {
         /// Exit with an error when any submission is rejected
         #[arg(long)]
         strict: bool,
+    },
+    /// Rank the replay results kept in a folder: one board per request file, written as a single
+    /// page that needs nothing from the network, with the same table in Markdown beside it
+    Ladder {
+        /// Folder holding result.json files from `aab run --replay`, at any depth
+        results: PathBuf,
+        /// The page to write, for example ladder.html
+        page: PathBuf,
     },
 }
 
@@ -188,6 +197,10 @@ struct RunArgs {
     /// of each reply are kept; the requests and replies are not stored or shown
     #[arg(long, value_name = "FILE")]
     replay: Option<PathBuf>,
+    /// With --replay: a short name for the request file, shown on the ladder page. The file's own
+    /// name and place are never recorded
+    #[arg(long, value_name = "NAME", value_parser = ladder::valid_name)]
+    replay_name: Option<String>,
     /// With --replay: how many requests to send at a time, one pass over the file for each
     #[arg(long, value_name = "N,N", default_value = "1,4")]
     replay_concurrency: String,
@@ -522,7 +535,7 @@ fn run_endpoint(a: &RunArgs, url: &str, probe: Value, gpu: String) -> Result<()>
     let run_id = format!("{}-{:04x}", utc_now().replace([':', '-'], ""), std::process::id() & 0xffff);
     let out = a.out.clone().unwrap_or_else(|| engine::home().join("runs").join(&run_id));
     fs::create_dir_all(out.join("logs"))?;
-    say!("{gpu}\nModel: {} on {}{}\nOutput: {}", target.model, target.engine, target.version.as_ref().map(|v| format!(" {v}")).unwrap_or_default(), out.display());
+    say!("{gpu}\nModel: {} on {}{}\nOutput: {}", target.shown(), target.engine, target.version.as_ref().map(|v| format!(" {v}")).unwrap_or_default(), out.display());
     let _locks = engine::exclusive(&a.lock)?;
     ui::start(&a.ui, ui::Theme::parse(&a.theme).context("--theme is panel, quiet or score")?, !a.no_live_text);
     let mut records: Vec<Record> = Vec::new();
@@ -551,7 +564,7 @@ fn endpoint_cell(a: &RunArgs, url: &str, gpu: &str, out: &Path, index: usize, to
         let found = discover::describe_url(url)?;
         endpoint::discover(url, found.loaded.as_deref(), None)
     })?;
-    say!("\n{} on {}", target.model, target.engine);
+    say!("\n{} on {}", target.shown(), target.engine);
     client::set_profile(target.profile.clone());
     let before = records.len();
     let mut cell = endpoint::measure_as(&target, &a.preset.plan(), gpu, !a.no_concurrency, a.tests.iter().any(|t| t == "quality"), &out.join("logs"), records, (index, total));
@@ -581,7 +594,7 @@ fn run(mut a: RunArgs) -> Result<()> {
         let concurrency = replay::parse_list::<u32>(&a.replay_concurrency, "--replay-concurrency").map_err(anyhow::Error::msg)?;
         let gaps = replay::parse_list::<f64>(&a.replay_gap, "--replay-gap").map_err(anyhow::Error::msg)?;
         say!("Replay: {} requests, {} passes. Replies are not stored or shown.", requests.len(), concurrency.len() * gaps.len());
-        replay::set_options(replay::Options { requests, sha256: replay::file_sha256(&bytes), concurrency, gaps });
+        replay::set_options(replay::Options { requests, sha256: replay::file_sha256(&bytes), concurrency, gaps, name: a.replay_name.clone() });
     }
     if let Some(url) = a.endpoint.clone() {
         return run_endpoint(&a, &url, probe, gpu);
@@ -894,6 +907,10 @@ fn main() -> Result<()> {
             eprintln!("  {ARENA_REPO}/upload/arena-data/submissions");
             eprintln!("\nOptional, to have the result marked reproducible: also add the per-request records as");
             eprintln!("  submissions/{}   (a copy of {})", arena::records_name(&name), folder.join("requests.jsonl").display());
+        }
+        Cmd::Ladder { results, page } => {
+            let (boards, rows) = ladder::build(&results, &page)?;
+            println!("{rows} result(s) on {boards} board(s): {} and {}", page.display(), page.with_extension("md").display());
         }
         Cmd::Arena { submissions, site, strict } => {
             let (accepted, rejected) = arena::build(&submissions, &site)?;

@@ -31,6 +31,8 @@ pub struct Options {
     pub sha256: String,
     pub concurrency: Vec<u32>,
     pub gaps: Vec<f64>,
+    /// A label the user chose for the file, for the ladder page.
+    pub name: Option<String>,
 }
 
 static OPTIONS: OnceLock<Options> = OnceLock::new();
@@ -186,6 +188,9 @@ pub fn run_at(url: &str, profile: &Profile, o: &Options, records: &mut Vec<Recor
     crate::ui::private_text(false);
     let answered = scenarios.first().and_then(|s| s["completed"].as_u64()).unwrap_or(0);
     let mut out = json!({"status": "complete", "requests": o.requests.len(), "file_sha256": o.sha256, "scenarios": scenarios});
+    if let Some(n) = &o.name {
+        out["name"] = json!(n);
+    }
     if answered == 0 {
         out["status"] = json!("failed");
         out["failure"] = json!("no_reply");

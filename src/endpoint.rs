@@ -35,6 +35,18 @@ pub struct Target {
     pub model: String,
 }
 
+impl Target {
+    /// The model's name as it is recorded and shown. Some servers name a model by the path of
+    /// its file; only the file's name is kept, so no folder of this machine ends up in a result.
+    pub fn shown(&self) -> String {
+        let m = self.model.strip_suffix(":latest").unwrap_or(&self.model);
+        if m.starts_with('/') || m.starts_with('~') || m.contains('\\') {
+            return m.rsplit(['/', '\\']).next().unwrap_or(m).to_string();
+        }
+        m.to_string()
+    }
+}
+
 /// Split `http://localhost:11434/v1` into a port and a path prefix. Loopback only.
 pub fn parse(url: &str) -> Result<(u16, String)> {
     let rest = url.trim().strip_prefix("http://").with_context(|| format!("{url}: the address must start with http://"))?;
@@ -235,7 +247,7 @@ pub fn judge(mut r: Record, input: u64, output: u64) -> Record {
 
 pub fn identity(t: &Target, gpu: &str) -> Value {
     json!({
-        "kind": "endpoint", "gpu": gpu, "engine": t.engine, "engine_version": t.version, "model": t.model,
+        "kind": "endpoint", "gpu": gpu, "engine": t.engine, "engine_version": t.version, "model": t.shown(),
         "loopback": true, "temperature": TEMPERATURE, "seed": SEED, "input_tolerance": INPUT_TOLERANCE,
     })
 }
@@ -252,10 +264,10 @@ pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quali
 /// `measure`, as cell `place.0` of `place.1` in a run that has other cells too.
 #[allow(clippy::too_many_arguments)]
 pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quality: bool, logs: &Path, records: &mut Vec<Record>, place: (usize, usize)) -> Value {
-    let tag = format!("{}-{}", t.model, t.engine);
+    let tag = format!("{}-{}", t.shown(), t.engine);
     let id = identity(t, gpu);
     // Ollama adds `:latest` when no tag is given; the same model is listed under one name.
-    let shown = t.model.strip_suffix(":latest").unwrap_or(&t.model);
+    let shown = &t.shown();
     let mut cell = json!({"digest": digest(&id), "identity": id, "evidence": {"verdict": VERDICT, "engine": t.engine, "engine_version": t.version}, "model": shown, "backend": t.engine});
     let label = format!("{shown}/{}", t.engine);
     let recorder = sensors::record(Duration::from_secs(1));
@@ -515,6 +527,10 @@ mod tests {
         let port = fake();
         let t = discover(&format!("http://127.0.0.1:{port}/v1"), None, None).unwrap();
         assert_eq!((t.engine.as_str(), t.version.as_deref(), t.model.as_str(), t.profile.generic), ("ollama", Some("0.9.9"), "new-model:latest", true));
+        assert_eq!(t.shown(), "new-model");
+        let by_path = Target { model: "/home/someone/models/Q4/My-Model-Q4_K_M.gguf".into(), ..t.clone() };
+        assert_eq!(by_path.shown(), "My-Model-Q4_K_M.gguf");
+        assert_eq!(Target { model: "owner/repo:Q4".into(), ..t.clone() }.shown(), "owner/repo:Q4");
         let plan = Plan { tiers: vec![(512, 16), (2048, 32)], reps: 3, levels: vec![2], level_duration: Duration::from_millis(300), level_warmup: Duration::from_millis(50) };
         let mut records = Vec::new();
         let cell = measure(&t, &plan, "Radeon Test", true, false, Path::new("/nonexistent"), &mut records);
