@@ -230,7 +230,7 @@ pub fn line(text: String) {
             // The header already names the model and engine; drop that prefix from the feed.
             let short = l.strip_prefix(s.model.as_str()).and_then(|r| r.split_once(' ')).map_or(l, |x| x.1);
             s.events.push_front(short.to_string());
-            s.events.truncate(6);
+            s.events.truncate(16);
         }
     });
 }
@@ -955,7 +955,7 @@ fn npu_lines(s: &State, w: usize) -> Vec<String> {
 }
 
 /// The rows a test asked for, keeping the running one in view.
-fn board_rows(b: &Board, n: usize) -> Vec<String> {
+fn board_rows(b: &Board, n: usize, bw: usize) -> Vec<String> {
     let at = b.rows.iter().position(|r| r.3 == 1).or_else(|| b.rows.iter().rposition(|r| r.3 >= 2)).unwrap_or(0);
     let first = (at + 2).saturating_sub(n).min(b.rows.len().saturating_sub(n));
     b.rows
@@ -965,7 +965,7 @@ fn board_rows(b: &Board, n: usize) -> Vec<String> {
         .map(|(label, frac, value, state)| {
             let (label, value) = (pad(&clean(label), 9), clean(value));
             let ramp = if *state == 3 { &HEAT } else { &ORANGE };
-            let bar = bar(frac.unwrap_or(0.0), 8, ramp, '━', '╌');
+            let bar = bar(frac.unwrap_or(0.0), bw, ramp, '━', '╌');
             match state {
                 1 => format!("{{b:{label}}} {bar} {}", if value.is_empty() { "{y:running}".to_string() } else { format!("{{y:{value}}}") }),
                 2 => format!("{{d:{label}}} {bar} {{b:{value}}}"),
@@ -977,15 +977,15 @@ fn board_rows(b: &Board, n: usize) -> Vec<String> {
 }
 
 /// One row per picture: how long it took, or how far the one being drawn has got.
-fn image_rows(im: &Image, n: usize) -> Vec<String> {
+fn image_rows(im: &Image, n: usize, bw: usize) -> Vec<String> {
     let first = (im.times.len() + 1).saturating_sub(n).min(im.total.saturating_sub(n));
     (first..im.total.min(first + n))
         .map(|i| {
             let name = if i == 0 { "warm".to_string() } else { format!("{i:>4}") };
             match im.times.get(i) {
-                Some(t) => format!("{{d:{name}}} {} {{b:{t:>5.1} s}}", bar(1.0, 18, &GREEN, '━', '╌')),
-                None if i == im.times.len() => format!("{{b:{name}}} {} {{y:{:>2}}}{{d:/{}}}", bar(im.step as f64 / im.steps.max(1) as f64, 18, &ORANGE, '━', '╌'), im.step, im.steps),
-                None => format!("{{d:{name}}} {} {{d:waiting}}", bar(0.0, 18, &ORANGE, '━', '╌')),
+                Some(t) => format!("{{d:{name}}} {} {{b:{t:>5.1} s}}", bar(1.0, bw, &GREEN, '━', '╌')),
+                None if i == im.times.len() => format!("{{b:{name}}} {} {{y:{:>2}}}{{d:/{}}}", bar(im.step as f64 / im.steps.max(1) as f64, bw, &ORANGE, '━', '╌'), im.step, im.steps),
+                None => format!("{{d:{name}}} {} {{d:waiting}}", bar(0.0, bw, &ORANGE, '━', '╌')),
             }
         })
         .collect()
@@ -1032,7 +1032,7 @@ fn keys_line(w: usize) -> String {
 
 fn frame(s: &State, theme: Theme, cols: usize, rows: usize) -> Vec<String> {
     let mut f = match theme {
-        Theme::Panel if cols >= 116 && rows >= 19 => panel(s, rows),
+        Theme::Panel if cols >= 116 && rows >= 19 => panel(s, cols, rows),
         // An upright or narrow window gets the same boxes stacked, not a cut-off wide layout.
         Theme::Panel if cols >= 60 && rows >= 30 => tall(s, cols.min(100), rows),
         Theme::Score if cols >= 100 => score(s, cols.min(120)),
@@ -1042,9 +1042,10 @@ fn frame(s: &State, theme: Theme, cols: usize, rows: usize) -> Vec<String> {
     f
 }
 
-/// One row per simulated user, eight at most.
-fn user_rows(s: &State) -> Vec<String> {
-    let shown = s.users.min(8);
+/// One row per simulated user, `n` at most.
+fn user_rows(s: &State, n: usize, bw: usize) -> Vec<String> {
+    let n = n.max(2);
+    let shown = s.users.min(n);
     let mut users: Vec<String> = (0..shown)
         .map(|i| {
             let (state, n, target) = slot_view(i);
@@ -1053,11 +1054,11 @@ fn user_rows(s: &State) -> Vec<String> {
                 2 => format!("  {{b:{n:>4}}}{{d:/{target}}}"),
                 _ => "  {d:idle}".to_string(),
             };
-            format!("{{d:{}}} {}{tail}", i + 1, bar(if state == 2 { n as f64 / target as f64 } else { 0.0 }, 18, &ORANGE, '━', '╌'))
+            format!("{{d:{}}} {}{tail}", i + 1, bar(if state == 2 { n as f64 / target as f64 } else { 0.0 }, bw, &ORANGE, '━', '╌'))
         })
         .collect();
-    if s.users > 8 {
-        users[7] = format!("{{d:and {} more, {} of them writing}}", s.users - 7, (7..s.users).filter(|&i| slot_view(i).0 == 2).count());
+    if s.users > n {
+        users[n - 1] = format!("{{d:and {} more, {} of them writing}}", s.users - (n - 1), (n - 1..s.users).filter(|&i| slot_view(i).0 == 2).count());
     }
     users
 }
@@ -1088,18 +1089,18 @@ fn tall(s: &State, w: usize, rows: usize) -> Vec<String> {
     let keep = if rows >= 40 { 8 } else { 4 };
     match &s.image {
         Some(im) => {
-            let r = image_rows(im, keep);
+            let r = image_rows(im, keep, 18);
             let h = r.len();
             out.extend(boxed(" pictures ", &clean(&im.note), r, w, h));
         }
         None if s.board.is_some() => {
             let b = s.board.as_ref().expect("checked");
-            let r = board_rows(b, keep);
+            let r = board_rows(b, keep, 8);
             let h = r.len().max(1);
             out.extend(boxed(&format!(" {} ", clean(&b.title)), &clean(&b.note), r, w, h));
         }
         None => {
-            let mut r = user_rows(s);
+            let mut r = user_rows(s, 8, 18);
             if r.len() > keep {
                 r.truncate(keep - 1);
                 r.push(format!("{{d:and {} more}}", s.users - (keep - 1)));
@@ -1134,44 +1135,57 @@ fn tall(s: &State, w: usize, rows: usize) -> Vec<String> {
     out
 }
 
-fn panel(s: &State, rows: usize) -> Vec<String> {
-    const W: usize = 116;
-    let mut out = vec![header(s, W, false)];
+fn panel(s: &State, cols: usize, rows: usize) -> Vec<String> {
+    // Up to about 130 columns the layout is the fixed 116-column one. A larger window is filled:
+    // a longer and taller chart, wider bars, more rows of users, events and text.
+    let w = if cols >= 132 { cols.min(232) } else { 116 };
+    let grow = w - 116;
+    // Extra height follows extra width, so a tall narrow window is not stretched.
+    let more = rows.saturating_sub(24).min(grow / 3);
+    let (left, right_w) = (28 + grow / 8, 36 + grow * 3 / 10);
+    let mid = w - left - right_w;
+    let top = 8 + more * 6 / 10;
+    let low = 3 + more - more * 6 / 10;
+    let (cw, chh) = (mid - 8, top - 1);
+    let span = format!("last {} s", cw * 2);
+    let mut out = vec![header(s, w, false)];
     let (lo, hi) = scale(s);
     let hist: Vec<f64> = s.hist.iter().cloned().collect();
-    let ch = braille(&hist, 44, 7, lo, hi, &ORANGE);
+    let ch = braille(&hist, cw, chh, lo, hi, &ORANGE);
     let mut chart: Vec<String> = ch.into_iter().enumerate().map(|(i, r)| format!("{{d:{}}}{r}", match i {
         0 => format!("{hi:>3.0}"),
-        6 => format!("{lo:>3.0}"),
+        i if i == chh - 1 => format!("{lo:>3.0}"),
+        i if chh >= 11 && i == chh / 2 => format!("{:>3.0}", (hi + lo) / 2.0),
         _ => "   ".into(),
     })).collect();
     chart.push(summary(s));
-    let users = user_rows(s);
+    let users = user_rows(s, top, right_w - 18);
     let title = if s.users == 1 { " 1 user ".to_string() } else { format!(" {} users ", s.users) };
     let right = match (&s.image, &s.board) {
-        (Some(im), _) => hjoin(boxed(" denoising steps per second, live ", "last 88 s", chart, 52, 8), boxed(" pictures ", &clean(&im.note), image_rows(im, 8), 36, 8)),
-        (None, Some(b)) => hjoin(boxed(" tokens per second, live ", "last 88 s", chart, 52, 8), boxed(&format!(" {} ", clean(&b.title)), &clean(&b.note), board_rows(b, 8), 36, 8)),
-        (None, None) => hjoin(boxed(" tokens per second, live ", "last 88 s", chart, 52, 8), boxed(&title, "", users, 36, 8)),
+        (Some(im), _) => hjoin(boxed(" denoising steps per second, live ", &span, chart, mid, top), boxed(" pictures ", &clean(&im.note), image_rows(im, top, right_w - 18), right_w, top)),
+        (None, Some(b)) => hjoin(boxed(" tokens per second, live ", &span, chart, mid, top), boxed(&format!(" {} ", clean(&b.title)), &clean(&b.note), board_rows(b, top, right_w - 28), right_w, top)),
+        (None, None) => hjoin(boxed(" tokens per second, live ", &span, chart, mid, top), boxed(&title, "", users, right_w, top)),
     };
     let lower = match s.npu {
-        true => hjoin(boxed(" npu ", "awake = powered on, not load", npu_lines(s, 18), 52, 4), boxed(" engine ", "", engine_lines(s), 36, 4)),
-        false => hjoin(boxed(" gpu ", "", gpu_lines(s, 24), 52, 4), boxed(" engine ", "", engine_lines(s), 36, 4)),
+        true => hjoin(boxed(" npu ", "awake = powered on, not load", npu_lines(s, mid - 34), mid, 4), boxed(" engine ", "", engine_lines(s), right_w, 4)),
+        false => hjoin(boxed(" gpu ", "", gpu_lines(s, mid - 28), mid, 4), boxed(" engine ", "", engine_lines(s), right_w, 4)),
     };
     let right: Vec<String> = right.into_iter().chain(lower).collect();
     let n = s.steps.iter().position(|x| x.state == 1).map_or(String::new(), |i| format!("{} of {}", i + 1, s.steps.len()));
-    out.extend(hjoin(boxed(" steps ", &n, rail(s, 14), 28, 14), right));
+    out.extend(hjoin(boxed(" steps ", &n, rail(s, top + 6), left, top + 6), right));
     if rows >= 24 {
-        let events: Vec<String> = s.events.iter().take(3).map(|e| clean(e)).collect();
+        let lw = w * 60 / 116;
+        let events: Vec<String> = s.events.iter().take(low).map(|e| clean(e)).collect();
         let left = match &s.image {
             Some(im) => {
                 let p: Vec<char> = clean(&im.prompt).chars().collect();
-                boxed(" the prompt, the same for every picture ", "", p.chunks(56).take(3).map(|c| c.iter().collect()).collect(), 60, 3)
+                boxed(" the prompt, the same for every picture ", "", p.chunks(lw - 4).take(low).map(|c| c.iter().collect()).collect(), lw, low)
             }
-            None => boxed(" what user 1 is reading ", "", if SHOW_TEXT.load(Relaxed) { text_lines(56, 3) } else { vec!["{d:hidden, press o to show}".into()] }, 60, 3),
+            None => boxed(" what user 1 is reading ", "", if SHOW_TEXT.load(Relaxed) { text_lines(lw - 4, low) } else { vec!["{d:hidden, press o to show}".into()] }, lw, low),
         };
-        out.extend(hjoin(left, boxed(" latest ", "", events, 56, 3)));
+        out.extend(hjoin(left, boxed(" latest ", "", events, w - lw, low)));
     }
-    out.push(keys_line(W));
+    out.push(keys_line(w));
     out
 }
 
@@ -1394,13 +1408,30 @@ mod tests {
         s.npu_name = "RyzenAI-npu5 · firmware 1.1.2.65".into();
         s.sensors.npu_awake = Some(1.0);
         s.sensors.busy = Some(2.0);
-        let f = panel(&s, 40);
+        let f = panel(&s, 116, 40);
         assert!(f.iter().all(|l| vis(l) == 116), "{:?}", f.iter().map(|l| vis(l)).collect::<Vec<_>>());
         let all = f.join("\n");
         for want in ["pictures", "warm", "12", "3.45", "image 3/4", "lighthouse", "RyzenAI-npu5", "should stay idle"] {
             assert!(all.contains(want), "{want} missing");
         }
         assert_eq!(step_progress(&s).unwrap().0, (2.0 + 0.6) / 4.0);
+    }
+
+    #[test]
+    fn a_large_window_is_filled_not_left_empty() {
+        let mut s = sample_state();
+        s.hist = (0..240).map(|i| 40.0 + (i % 17) as f64).collect();
+        for (cols, rows) in [(132, 30), (160, 45), (208, 50), (260, 70), (208, 24), (140, 80)] {
+            let f = frame(&s, Theme::Panel, cols, rows);
+            let w = cols.min(232);
+            assert!(f.len() <= rows && f.iter().all(|l| vis(l) == w), "{cols}x{rows}: {} rows, widths {:?}", f.len(), f.iter().map(|l| vis(l)).collect::<Vec<_>>());
+        }
+        let (small, big) = (frame(&s, Theme::Panel, 120, 50), frame(&s, Theme::Panel, 208, 50));
+        assert_eq!(small.len(), 23);
+        assert!(big.len() > 40 && big.join("\n").contains("last 196 s"), "{}", big.len());
+        s.board = Some(Board { title: "replay".into(), note: "requests a minute".into(), rows: vec![("1 at once".into(), Some(0.5), "31.5/min".into(), 2)] });
+        s.npu = true;
+        assert!(frame(&s, Theme::Panel, 208, 50).iter().all(|l| vis(l) == 208));
     }
 
     #[test]
@@ -1423,7 +1454,7 @@ mod tests {
         let mut s = sample_state();
         s.timed = None;
         s.board = Some(Board { title: "long input".into(), note: "cold / cached".into(), rows: vec![("4k".into(), Some(0.1), "1.9s / 0.21s".into(), 2), ("8k".into(), None, String::new(), 1), ("16k".into(), None, String::new(), 0)] });
-        let f = panel(&s, 40);
+        let f = panel(&s, 116, 40);
         assert!(f.iter().all(|l| vis(l) == 116));
         let all = f.join("\n");
         for want in ["long input", "cold / cached", "1.9s / 0.21s", "running", "waiting", "1/3"] {
@@ -1452,7 +1483,7 @@ mod tests {
     #[test]
     fn every_theme_fills_its_width_exactly_and_never_overflows() {
         let s = sample_state();
-        for (theme, cols, want) in [(Theme::Panel, 140, 116), (Theme::Panel, 116, 116), (Theme::Score, 130, 120), (Theme::Quiet, 90, 90), (Theme::Panel, 90, 90)] {
+        for (theme, cols, want) in [(Theme::Panel, 140, 140), (Theme::Panel, 300, 232), (Theme::Panel, 128, 116), (Theme::Panel, 116, 116), (Theme::Score, 130, 120), (Theme::Quiet, 90, 90), (Theme::Panel, 90, 90)] {
             let f = frame(&s, theme, cols, 40);
             assert!(f.len() >= 15, "{theme:?} drew {} rows", f.len());
             for l in &f {
