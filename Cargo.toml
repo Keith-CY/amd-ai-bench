@@ -4,7 +4,22 @@ version = "0.3.0"
 edition = "2021"
 description = "Local AI benchmark for AMD Radeon and Ryzen AI systems on Linux"
 license = "MIT"
-publish = false
+repository = "https://github.com/Keith-CY/amd-ai-bench"
+homepage = "https://ezcook.de/amd-ai-bench/"
+readme = "README.md"
+keywords = ["benchmark", "amd", "llm", "rocm", "vulkan"]
+categories = ["command-line-utilities"]
+# Only what the binary is built from; the measurement tables and older runners stay in the repository.
+include = [
+    "/src/**",
+    "/data/fonts/*",
+    "/data/quality/v1.json",
+    "/localbench/models.json",
+    "/localbench/engines.json",
+    "/localbench/runtimes.json",
+    "/README.md",
+    "/LICENSE",
+]
 
 [[bin]]
 name = "amd-ai-bench"

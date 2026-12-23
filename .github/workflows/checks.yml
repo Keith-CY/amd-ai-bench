@@ -16,3 +16,16 @@ jobs:
       - run: python3 -I linux/test_scenarios.py
       - run: python3 -m unittest discover -s tests
       - run: cargo test --locked
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo package --locked
+  nix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - run: nix build --print-build-logs
+      - run: ./result/bin/amd-ai-bench --version
+      - run: cat flake.lock

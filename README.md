@@ -1,69 +1,23 @@
-# Radeon 8050S inference benchmarks
+# amd-ai-bench
 
-Single-machine measurements of Qwen4-35B-A3B and Qwen3.8-Flash-Next on an AMD Ryzen AI Max 390 with Radeon 8050S graphics, 128 GB of unified memory and a 96 GiB graphics allocation. The repository contains the Windows v3.1 tools, the Ubuntu runners, and [audited measurement tables](data/README.md). All runners write results locally.
+A single binary that benchmarks local AI on AMD Radeon and Ryzen AI systems running Linux. It detects the GPU, fetches and verifies a pinned llama.cpp and model weights, measures ROCm and Vulkan side by side and writes a self-contained HTML report. Results can be added to the public board, the [AMD AI Arena](https://ezcook.de/amd-ai-bench/).
 
-## What we measured
-
-### Qwen4-35B-A3B
-
-| Experiment | Observed on this system | Evidence |
-| --- | --- | --- |
-| Windows 11 vs Ubuntu 26.04.1 | With the same Q4 GGUF and ROCm + MTP, Ubuntu decoded 5.5–9.4% faster across the three input sizes. | [35 groups](data/2026-12-16/platform/compare.csv) |
-| Q4 vs Q8 on Ubuntu | At 2,048 input and 512 output tokens, median decode was 72.50 vs 67.84 tokens/s. Both ran at 262,144 input tokens. | [28 paired groups](data/2026-12-16/context/groups.csv) |
-| Answer quality | Q4 and Q8 passed 73 and 74 of 90 selected public questions. Both passed 73 of 89 after removing one ambiguous item. | [Scores and sensitivity checks](data/2026-12-17/quality/scores.csv) |
-| MTP by workload | MTP increased median paired decode rates by 78–80% on code, 57–63% on summaries, 15–18% in conversation and 9–14% in writing. | [96 paired trials](data/2026-12-17/workloads/README.md) |
-
-The platform and context sweeps used a fixed synthetic coding task. The workload experiment uses natural stopping with output limits. All 24 MTP code replies reached the 1,024-token ceiling, so the code rates describe sustained generation. The quality sets are small, custom selections. These measurements do not establish parity with another GPU or general accuracy across tasks.
-
-### Qwen3.8-Flash-Next
-
-With UD-IQ4_XS on Vulkan and MTP off, decode fell from **29.28 tokens/s at 512 input tokens** to **20.48 at 262,144**. At the largest size, the median wait for the first token was 15 min 38 s with prompt reuse disabled. All three trials processed the full input and generated 128 tokens in a 264,192-token YaRN window. Both ROCm startup attempts timed out.
-
-[Seven input sizes and measurement protocol](data/2026-12-19/qwen38-flash-next/README.md) · [21 requests](data/2026-12-19/qwen38-flash-next/requests.csv) · [Summary](data/2026-12-19/qwen38-flash-next/summary.csv)
-
-## Windows
-
-For the Qwen4 suite, download the [source ZIP](https://github.com/Keith-CY/amd-ai-bench/archive/refs/heads/main.zip), extract the entire folder to a writable location and double-click a numbered launcher. The original file names, cache locations and v3.1 protocol are preserved. Run one test at a time on AC power.
-
-| Launcher | Scope |
-| --- | --- |
-| `1-GPU.cmd` | Vulkan clpeak only. No model weights. |
-| `2-All.cmd` | Full 35-group suite. About 80 GB of downloads on a fresh setup. |
-| `3-TPS.cmd` | Inspect previous HIP EP timings or run an offline follow-up from the cache. |
-| `4-llama.cmd` | llama.cpp with both Vulkan and ROCm, including plain, MTP and DFlash2. |
-| `5-HIP.cmd` | AMD HIP EP with ONNX INT4, including sustained and batch tests. |
-| `6-Vulkan.cmd` | Only the llama.cpp Vulkan groups. |
-| `7-ROCm.cmd` | Only the llama.cpp ROCm groups. |
-
-The launcher uses 64-bit Python 3.10+ or a verified portable interpreter. [Windows instructions](README.txt) · [Timing details](TPS-README.txt)
-
-## Ubuntu
-
-For the Qwen4 suite, use a regular account with GPU access and Python 3.12+. The runner checks for this CPU and GPU configuration. See [setup, cache reuse and run controls](linux/README.md) before the first download.
+## Install
 
 ~~~sh
-# One-time online setup for the Q4/Q8 runs. Skip if already staged.
-python3 -I -u linux/assets.py fetch
-# Verify the local models and engine, then run the offline workload comparison.
-python3 -I -u linux/assets.py check
-python3 -I -u linux/scenarios.py
+cargo install amd-ai-bench --locked                # from crates.io
+brew install Keith-CY/tap/amd-ai-bench             # Homebrew, on Linux or macOS
+nix run github:Keith-CY/amd-ai-bench -- probe      # Nix, without installing
+nix profile install github:Keith-CY/amd-ai-bench   # Nix, installed
 ~~~
 
-On a Mac you can build a standalone SSH launcher from the checkout. The Ubuntu machine needs the staged cache and an existing trusted SSH connection. Replace `user@host` with the Ubuntu login.
+Each [release](https://github.com/Keith-CY/amd-ai-bench/releases) also carries a static Linux x86_64 binary with a checksum. On NixOS, add the flake as an input and put `inputs.amd-ai-bench.packages.${pkgs.system}.default` in `environment.systemPackages`.
+
+Measuring needs Linux on an AMD machine. On other systems the tool still builds the board, shows a finished run and previews the dashboard (`amd-ai-bench demo`).
+
+## Use
 
 ~~~sh
-python3 tools/build_launcher.py
-bash GEEKOM-Workloads.command user@host
-~~~
-
-The launcher retrieves the local HTML report and CSV files, verifies the ZIP checksum and stores everything under `~/Downloads/GEEKOM-8050S/`. Running the same command again reconnects or fetches the last result.
-
-## amd-ai-bench (Rust, in development)
-
-A single binary for AMD Radeon and Ryzen AI systems on Linux. It detects the GPU, fetches and verifies a pinned llama.cpp and model weights, measures ROCm and Vulkan side by side and writes a self-contained HTML report. It has been built and unit-tested on the reference host. Treat its numbers as unreviewed until a release is tagged.
-
-~~~sh
-cargo build --release
 amd-ai-bench probe                 # firmware, kernel, memory split, GPU, sensors
 amd-ai-bench models                # pinned models and whether each fits
 amd-ai-bench run                   # quick preset: about ten minutes per model
@@ -140,6 +94,67 @@ The dashboard needs a terminal of at least 80 by 22 characters, or 60 by 30 for 
 All dependencies are pure Rust, so a C compiler is needed only as the linker for build scripts. Downloads use the system `curl`. The ROCm backend needs an extracted ROCm distribution, passed with `--rocm-runtime` or found as a `runtime-*` folder next to a `--search` path. When there is none, the distribution pinned for the GPU family in [`localbench/runtimes.json`](localbench/runtimes.json) is downloaded, checked against its SHA-256 and unpacked under `~/amd-ai-bench`; `--offline` forbids the download. The two opt-in tests, the precision comparison and the runtime download are unit-tested against a scripted server and have not yet run on the reference host. Timing follows the metric definitions of NVIDIA AIPerf 0.15. Each cell records what the engine actually placed on the GPU, and a cell that fails is reported as failed, never rerun on another backend.
 
 [`localbench/`](localbench/README.md) is the earlier Python prototype of the same core. The Rust tool reads its two registry files.
+
+
+## Radeon 8050S measurements
+
+Single-machine measurements of Qwen4-35B-A3B and Qwen3.8-Flash-Next on an AMD Ryzen AI Max 390 with Radeon 8050S graphics, 128 GB of unified memory and a 96 GiB graphics allocation. The repository contains the Windows v3.1 tools, the Ubuntu runners, and [audited measurement tables](data/README.md). All runners write results locally.
+
+## What we measured
+
+### Qwen4-35B-A3B
+
+| Experiment | Observed on this system | Evidence |
+| --- | --- | --- |
+| Windows 11 vs Ubuntu 26.04.1 | With the same Q4 GGUF and ROCm + MTP, Ubuntu decoded 5.5–9.4% faster across the three input sizes. | [35 groups](data/2026-12-16/platform/compare.csv) |
+| Q4 vs Q8 on Ubuntu | At 2,048 input and 512 output tokens, median decode was 72.50 vs 67.84 tokens/s. Both ran at 262,144 input tokens. | [28 paired groups](data/2026-12-16/context/groups.csv) |
+| Answer quality | Q4 and Q8 passed 73 and 74 of 90 selected public questions. Both passed 73 of 89 after removing one ambiguous item. | [Scores and sensitivity checks](data/2026-12-17/quality/scores.csv) |
+| MTP by workload | MTP increased median paired decode rates by 78–80% on code, 57–63% on summaries, 15–18% in conversation and 9–14% in writing. | [96 paired trials](data/2026-12-17/workloads/README.md) |
+
+The platform and context sweeps used a fixed synthetic coding task. The workload experiment uses natural stopping with output limits. All 24 MTP code replies reached the 1,024-token ceiling, so the code rates describe sustained generation. The quality sets are small, custom selections. These measurements do not establish parity with another GPU or general accuracy across tasks.
+
+### Qwen3.8-Flash-Next
+
+With UD-IQ4_XS on Vulkan and MTP off, decode fell from **29.28 tokens/s at 512 input tokens** to **20.48 at 262,144**. At the largest size, the median wait for the first token was 15 min 38 s with prompt reuse disabled. All three trials processed the full input and generated 128 tokens in a 264,192-token YaRN window. Both ROCm startup attempts timed out.
+
+[Seven input sizes and measurement protocol](data/2026-12-19/qwen38-flash-next/README.md) · [21 requests](data/2026-12-19/qwen38-flash-next/requests.csv) · [Summary](data/2026-12-19/qwen38-flash-next/summary.csv)
+
+## Windows
+
+For the Qwen4 suite, download the [source ZIP](https://github.com/Keith-CY/amd-ai-bench/archive/refs/heads/main.zip), extract the entire folder to a writable location and double-click a numbered launcher. The original file names, cache locations and v3.1 protocol are preserved. Run one test at a time on AC power.
+
+| Launcher | Scope |
+| --- | --- |
+| `1-GPU.cmd` | Vulkan clpeak only. No model weights. |
+| `2-All.cmd` | Full 35-group suite. About 80 GB of downloads on a fresh setup. |
+| `3-TPS.cmd` | Inspect previous HIP EP timings or run an offline follow-up from the cache. |
+| `4-llama.cmd` | llama.cpp with both Vulkan and ROCm, including plain, MTP and DFlash2. |
+| `5-HIP.cmd` | AMD HIP EP with ONNX INT4, including sustained and batch tests. |
+| `6-Vulkan.cmd` | Only the llama.cpp Vulkan groups. |
+| `7-ROCm.cmd` | Only the llama.cpp ROCm groups. |
+
+The launcher uses 64-bit Python 3.10+ or a verified portable interpreter. [Windows instructions](README.txt) · [Timing details](TPS-README.txt)
+
+## Ubuntu
+
+For the Qwen4 suite, use a regular account with GPU access and Python 3.12+. The runner checks for this CPU and GPU configuration. See [setup, cache reuse and run controls](linux/README.md) before the first download.
+
+~~~sh
+# One-time online setup for the Q4/Q8 runs. Skip if already staged.
+python3 -I -u linux/assets.py fetch
+# Verify the local models and engine, then run the offline workload comparison.
+python3 -I -u linux/assets.py check
+python3 -I -u linux/scenarios.py
+~~~
+
+On a Mac you can build a standalone SSH launcher from the checkout. The Ubuntu machine needs the staged cache and an existing trusted SSH connection. Replace `user@host` with the Ubuntu login.
+
+~~~sh
+python3 tools/build_launcher.py
+bash GEEKOM-Workloads.command user@host
+~~~
+
+The launcher retrieves the local HTML report and CSV files, verifies the ZIP checksum and stores everything under `~/Downloads/GEEKOM-8050S/`. Running the same command again reconnects or fetches the last result.
 
 ## Reproduce or audit
 
