@@ -28,4 +28,3 @@ jobs:
       - uses: cachix/install-nix-action@v31
       - run: nix build --print-build-logs
       - run: ./result/bin/aab --version
-      - run: cat flake.lock
