@@ -1035,8 +1035,8 @@ fn frame(s: &State, theme: Theme, cols: usize, rows: usize) -> Vec<String> {
         Theme::Panel if cols >= 116 && rows >= 19 => panel(s, cols, rows),
         // An upright or narrow window gets the same boxes stacked, not a cut-off wide layout.
         Theme::Panel if cols >= 60 && rows >= 30 => tall(s, cols.min(100), rows),
-        Theme::Score if cols >= 100 => score(s, cols.min(120)),
-        _ => quiet(s, cols.min(112)),
+        Theme::Score if cols >= 100 => score(s, cols.min(232), rows),
+        _ => quiet(s, cols.min(232)),
     };
     f.truncate(rows);
     f
@@ -1236,7 +1236,11 @@ fn quiet(s: &State, w: usize) -> Vec<String> {
     out
 }
 
-fn score(s: &State, w: usize) -> Vec<String> {
+fn score(s: &State, w: usize, rows: usize) -> Vec<String> {
+    // A window wider than 120 columns gets a longer and taller chart, wider meters and more events.
+    let grow = w.saturating_sub(120);
+    let more = rows.saturating_sub(22).min(grow / 5);
+    let (chart_h, meter_w, shown) = (5 + more, 10 + grow / 8, 1 + more / 4);
     const HOT: Ramp = [(0x5a, 0x1f, 0x10), (0xff, 0x6a, 0x3d), (0xff, 0xc2, 0xa8)];
     let now = s.steps.iter().find(|x| x.state == 1).map_or("STARTING".to_string(), |n| clean(&n.name).to_uppercase());
     let digits = big(&format!("{:.1}", s.tps), "#ff6a3d");
@@ -1245,7 +1249,7 @@ fn score(s: &State, w: usize) -> Vec<String> {
     let cw = w - 6;
     let x = &s.sensors;
     let meter = |label: &str, v: Option<f64>, frac: Option<f64>, unit: &str, r: &Ramp| match (v, frac) {
-        (Some(v), Some(f)) => format!("{{d:{label}}} {{b:{v:.0}{unit}}} {}", bar(f, 10, r, '▰', '▱')),
+        (Some(v), Some(f)) => format!("{{d:{label}}} {{b:{v:.0}{unit}}} {}", bar(f, meter_w, r, '▰', '▱')),
         _ => format!("{{d:{label} –}}"),
     };
     let cells: Vec<String> = (0..s.users.min(8))
@@ -1266,7 +1270,7 @@ fn score(s: &State, w: usize) -> Vec<String> {
     out.push(format!("   {}    {{d:{} user(s)}}          {{d:│}}  {{d:DONE}} {{b:{}}}   {{d:FAILED}} {{b:{}}}", digits[1], s.users, DONE.load(Relaxed), FAILED.load(Relaxed)));
     out.push(format!("   {}                        {{d:│}}  {}", digits[2], step_progress(s).map_or(String::new(), |(f, t)| format!("{} {{d:{t}}}", bar(f, 24, &HOT, '▰', '▱')))));
     out.push(String::new());
-    out.extend(braille(&hist, cw, 5, lo, hi, &HOT).into_iter().map(|r| format!("   {r}")));
+    out.extend(braille(&hist, cw, chart_h, lo, hi, &HOT).into_iter().map(|r| format!("   {r}")));
     out.push(format!("   {{d:{}}}", "▔".repeat(cw)));
     out.push(format!("   {{d:USERS}}  {}", cells.join(" ")));
     out.push(String::new());
@@ -1279,7 +1283,10 @@ fn score(s: &State, w: usize) -> Vec<String> {
     ));
     out.push(String::new());
     out.push(format!("   {}", steps.join("  ")));
-    out.push(format!("   {{d:{}}}", s.events.front().map_or(String::new(), |e| clean(e))));
+    if s.events.is_empty() {
+        out.push(String::new());
+    }
+    out.extend(s.events.iter().take(shown).map(|e| format!("   {{d:{}}}", clean(e))));
     out.push("   {d:[Q] stop after this cell  [O] text  [T] theme  [CTRL-C] stop now}".to_string());
     for l in out.iter_mut().skip(1) {
         *l = pad(l, w);
@@ -1483,7 +1490,7 @@ mod tests {
     #[test]
     fn every_theme_fills_its_width_exactly_and_never_overflows() {
         let s = sample_state();
-        for (theme, cols, want) in [(Theme::Panel, 140, 140), (Theme::Panel, 300, 232), (Theme::Panel, 128, 116), (Theme::Panel, 116, 116), (Theme::Score, 130, 120), (Theme::Quiet, 90, 90), (Theme::Panel, 90, 90)] {
+        for (theme, cols, want) in [(Theme::Panel, 140, 140), (Theme::Panel, 300, 232), (Theme::Panel, 128, 116), (Theme::Panel, 116, 116), (Theme::Score, 130, 130), (Theme::Score, 110, 110), (Theme::Score, 208, 208), (Theme::Quiet, 90, 90), (Theme::Quiet, 208, 208), (Theme::Panel, 90, 90)] {
             let f = frame(&s, theme, cols, 40);
             assert!(f.len() >= 15, "{theme:?} drew {} rows", f.len());
             for l in &f {
