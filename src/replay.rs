@@ -31,7 +31,7 @@ pub struct Options {
     pub sha256: String,
     pub concurrency: Vec<u32>,
     pub gaps: Vec<f64>,
-    /// A label the user chose for the file, for the ladder page.
+    /// A label the user chose for the file, kept in the result.
     pub name: Option<String>,
 }
 
@@ -264,6 +264,15 @@ pub fn section(cells: &[Value], models: &[String]) -> String {
         h.push_str(&format!("<p class=sub>Replies compared between engines, first pattern, character for character:</p><ul>{}</ul>", pairs.join("")));
     }
     h
+}
+
+/// A label for the request file, given with `--replay-name`. Kept short and plain.
+pub fn valid_name(s: &str) -> Result<String, String> {
+    if !s.is_empty() && s.len() <= 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+        Ok(s.to_string())
+    } else {
+        Err("a name is 1 to 40 letters, digits, dots, dashes or underscores".into())
+    }
 }
 
 #[cfg(test)]

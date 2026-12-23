@@ -13,7 +13,6 @@ mod estimate;
 mod gguf;
 mod load;
 mod metrics;
-mod ladder;
 mod openloop;
 mod replay;
 mod planner;
@@ -85,14 +84,6 @@ enum Cmd {
         /// Exit with an error when any submission is rejected
         #[arg(long)]
         strict: bool,
-    },
-    /// Rank the replay results kept in a folder: one board per request file, written as a single
-    /// page that needs nothing from the network, with the same table in Markdown beside it
-    Ladder {
-        /// Folder holding result.json files from `aab run --replay`, at any depth
-        results: PathBuf,
-        /// The page to write, for example ladder.html
-        page: PathBuf,
     },
 }
 
@@ -197,9 +188,9 @@ struct RunArgs {
     /// of each reply are kept; the requests and replies are not stored or shown
     #[arg(long, value_name = "FILE")]
     replay: Option<PathBuf>,
-    /// With --replay: a short name for the request file, shown on the ladder page. The file's own
+    /// With --replay: a short name for the request file, kept in the result. The file's own
     /// name and place are never recorded
-    #[arg(long, value_name = "NAME", value_parser = ladder::valid_name)]
+    #[arg(long, value_name = "NAME", value_parser = replay::valid_name)]
     replay_name: Option<String>,
     /// With --replay: how many requests to send at a time, one pass over the file for each
     #[arg(long, value_name = "N,N", default_value = "1,4")]
@@ -907,10 +898,6 @@ fn main() -> Result<()> {
             eprintln!("  {ARENA_REPO}/upload/arena-data/submissions");
             eprintln!("\nOptional, to have the result marked reproducible: also add the per-request records as");
             eprintln!("  submissions/{}   (a copy of {})", arena::records_name(&name), folder.join("requests.jsonl").display());
-        }
-        Cmd::Ladder { results, page } => {
-            let (boards, rows) = ladder::build(&results, &page)?;
-            println!("{rows} result(s) on {boards} board(s): {} and {}", page.display(), page.with_extension("md").display());
         }
         Cmd::Arena { submissions, site, strict } => {
             let (accepted, rejected) = arena::build(&submissions, &site)?;
