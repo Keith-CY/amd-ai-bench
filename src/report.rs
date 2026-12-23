@@ -110,9 +110,10 @@ pub(crate) fn split_backend(b: &str) -> (String, Option<&'static str>) {
         "vulkan" => Some("Vulkan"),
         "cpu" => Some("CPU"),
         "npu" => Some("NPU"),
+        "native" => Some("Native"),
         _ => None,
     };
-    if let Some(c) = nice(b) {
+    if let Some(c) = nice(b).filter(|_| b != "native") {
         return ("llama.cpp".into(), Some(c));
     }
     // A llama.cpp build the user brought: `llamacpp-b13990-vulkan` reads as llama.cpp b13990.

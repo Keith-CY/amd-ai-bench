@@ -536,7 +536,7 @@ function q(e,s){return Array.prototype.slice.call(e.querySelectorAll(s))}
 function el(t,c,x){var e=d.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 function clear(e){while(e.firstChild)e.removeChild(e.firstChild)}
 function fmt(v){return v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2)}
-function bname(b){var N={rocm:'ROCm',vulkan:'Vulkan',cpu:'CPU',npu:'NPU'};if(N[b]&&b!=='cpu'&&b!=='npu')return 'llama.cpp · '+N[b];var i=(b||'').lastIndexOf('-'),c=i>0?N[b.slice(i+1)]:null;return c?b.slice(0,i)+' · '+c:(b||'?')}
+function bname(b){var N={rocm:'ROCm',vulkan:'Vulkan',cpu:'CPU',npu:'NPU',native:'Native'};if(N[b]&&b!=='cpu'&&b!=='npu'&&b!=='native')return 'llama.cpp · '+N[b];var i=(b||'').lastIndexOf('-'),c=i>0?N[b.slice(i+1)]:null;return c?b.slice(0,i)+' · '+c:(b||'?')}
 function barRow(key,sub,cls,v,max,title){
 var r=el('div','br'),k=el('span','bk'),t=el('span','bt');r.title=title;k.appendChild(el('b',null,key));
 if(sub){k.appendChild(d.createTextNode(' '));k.appendChild(el('span','sub',sub))}

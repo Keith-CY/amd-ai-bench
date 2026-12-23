@@ -102,10 +102,29 @@ fn identify(port: u16, prefix: &str) -> (String, Option<String>) {
     if let Some(v) = get(port, "/version").filter(|v| v["version"].is_string()) {
         return ("vllm".into(), text(&v["version"]));
     }
+    if let Some(v) = get(port, "/v1/status").filter(|v| loom_status(v).is_some()) {
+        return (loom_status(&v).unwrap_or_default(), None);
+    }
     if prefix.starts_with("/api/v1") {
         return ("lemonade".into(), None);
     }
     ("openai-compatible".into(), None)
+}
+
+/// AMD's Loom server (`loom-serve`) marks every model in its status with a `loom` object and
+/// lists the devices it serves from. Its own AMD driver reaches the graphics chip without ROCm
+/// or Vulkan, which is a channel of its own: `native`. `None` when the status is not Loom's.
+pub fn loom_status(status: &Value) -> Option<String> {
+    status["data"].as_array()?.iter().find(|m| m["loom"].is_object())?;
+    let device = &status["server"]["resources"]["devices"][0];
+    let channel = match device["id"].as_str().unwrap_or_default() {
+        "rdna" | "cdna" | "amdgpu" => "-native",
+        "xdna" => "-npu",
+        "vulkan" => "-vulkan",
+        "task" => "-cpu",
+        _ => "",
+    };
+    Some(format!("loom{channel}"))
 }
 
 /// The entries of the server's model list. Some servers list their whole catalogue; only what
@@ -427,6 +446,17 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loom_is_named_from_its_status() {
+        // The shape `loom-serve` 0.3.0 answers at /v1/status on a Radeon 8050S.
+        let status = json!({"object": "list", "data": [{"id": "Qwen/Qwen4-35B-A3B", "owned_by": "local", "loom": {"kind": "text", "endpoint": "/v1/chat/completions"}}],
+            "server": {"resources": {"devices": [{"key": "device", "id": "rdna", "name": "AMD Radeon 8050S Graphics", "driver": "amd"}]}}});
+        assert_eq!(loom_status(&status).as_deref(), Some("loom-native"));
+        let unknown = json!({"data": [{"id": "m", "loom": {}}], "server": {"resources": {"devices": [{"id": "something-new"}]}}});
+        assert_eq!(loom_status(&unknown).as_deref(), Some("loom"));
+        assert_eq!(loom_status(&json!({"data": [{"id": "m"}]})), None);
+    }
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
 

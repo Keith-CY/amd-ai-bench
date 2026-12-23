@@ -217,8 +217,9 @@ struct RunArgs {
     #[arg(long, value_name = "NAME")]
     endpoint_name: Option<String>,
     /// With --endpoint: how that server reaches the hardware, when you know it: rocm, vulkan,
-    /// cpu or npu. It is added to the backend name, e.g. ollama-rocm
-    #[arg(long, value_parser = ["rocm", "vulkan", "cpu", "npu"])]
+    /// cpu, npu, or native for an engine with its own AMD driver. It is added to the backend
+    /// name, e.g. ollama-rocm
+    #[arg(long, value_parser = ["rocm", "vulkan", "cpu", "npu", "native"])]
     endpoint_channel: Option<String>,
 }
 
