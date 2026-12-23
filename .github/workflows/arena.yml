@@ -37,7 +37,7 @@ jobs:
           path: tool
           persist-credentials: false
       - run: cargo build --release --locked --manifest-path tool/Cargo.toml
-      - run: tool/target/release/amd-ai-bench arena data/submissions site --strict
+      - run: cargo run --release --locked --manifest-path tool/Cargo.toml -- arena data/submissions site --strict
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
