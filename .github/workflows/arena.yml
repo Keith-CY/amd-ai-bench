@@ -36,8 +36,17 @@ jobs:
           ref: main
           path: tool
           persist-credentials: false
+      # Lab pages are static files kept on the lab-data branch. They are copied, never run.
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: lab-data
+          path: lab
+          persist-credentials: false
       - run: cargo build --release --locked --manifest-path tool/Cargo.toml
       - run: cargo run --release --locked --manifest-path tool/Cargo.toml -- arena data/submissions site --strict
+      # -n: a lab page never replaces a file the arena wrote.
+      - run: cp -Rn lab/site/. site/
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
