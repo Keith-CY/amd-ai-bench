@@ -106,7 +106,7 @@ fn head(title: &str, csp: &str, current: &str) -> String {
         "<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\"><meta name=viewport content=\"width=device-width,initial-scale=1\"><meta name=color-scheme content=dark><title>{}</title><style>{CSS}</style><nav class=nav aria-label=\"Site\"><a class=brand href=\"index.html\">AMD AI Arena</a>",
         esc(&if current == "index.html" { title.to_string() } else { format!("{title} · AMD AI Arena") }),
     );
-    for (href, name, class) in [("index.html", "Board", ""), ("machines.html", "Machines", ""), ("compare.html", "Compare", ""), ("index.html#add", "Add a result", " class=cta")] {
+    for (href, name, class) in [("index.html", "Board", ""), ("machines.html", "Machines", ""), ("compare.html", "Compare", ""), ("interference/", "Lab", ""), ("index.html#add", "Add a result", " class=cta")] {
         let _ = write!(h, "<a href=\"{href}\"{class}{}>{name}</a>", if href == current { " aria-current=page" } else { "" });
     }
     h + "</nav><main>"
