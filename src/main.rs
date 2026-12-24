@@ -2,6 +2,7 @@
 
 mod arena;
 mod client;
+mod compare;
 mod conversation;
 mod custom;
 mod discover;
@@ -14,6 +15,7 @@ mod gguf;
 mod load;
 mod metrics;
 mod openloop;
+mod pair;
 mod replay;
 mod planner;
 mod plot;
@@ -75,6 +77,34 @@ enum Cmd {
     Report { folder: PathBuf },
     /// Show the summary page of a finished run again, and rewrite its card.svg and table.md
     Summary { folder: PathBuf },
+    /// Compare two finished runs, before and after a change: what moved by more than the runs' own spread
+    Compare { before: PathBuf, after: PathBuf },
+    /// Two servers you started on this machine, for example one on the GPU and one on the NPU:
+    /// each alone, each beside a memory load, and both at once
+    Pair {
+        /// Address of the first server, for example http://localhost:18080/v1
+        first: String,
+        /// Address of the second server
+        second: String,
+        /// Names for the two, comma separated
+        #[arg(long, value_delimiter = ',', default_value = "first,second")]
+        names: Vec<String>,
+        /// Model on the first and on the second server, comma separated. Default: the one each has loaded
+        #[arg(long, value_delimiter = ',')]
+        models: Vec<String>,
+        /// Sizes of the memory load, in threads, comma separated; 0 for none
+        #[arg(long, value_delimiter = ',', default_value = "1,2,4")]
+        memory_load: Vec<u32>,
+        /// Requests per point
+        #[arg(long, default_value_t = 3)]
+        reps: u32,
+        /// Extra lock file shared with other GPU jobs; repeatable
+        #[arg(long)]
+        lock: Vec<PathBuf>,
+        /// Where to write pair.json and pair.md. Default: a new folder under the runs folder
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Check a finished run and write its submission file for the arena. Uploads nothing
     Submit { folder: PathBuf },
     /// Build the static arena site from a folder of submission files
@@ -151,7 +181,7 @@ struct RunArgs {
     /// Skip the concurrency scan
     #[arg(long)]
     no_concurrency: bool,
-    /// Extra tests, comma separated: context (long inputs, cold and cached), sustained (ten-minute
+    /// Extra tests, comma separated: context (long inputs, sent a first time and again), sustained (ten-minute
     /// soak), llamabench (the engine's own benchmark), openloop (requests arriving at fixed
     /// rates), conversation (one growing chat with the prefix cache). The standard preset runs
     /// the first three; the others run only when named: embed (embedding models, see
@@ -527,7 +557,7 @@ fn run_endpoint(a: &RunArgs, url: &str, probe: Value, gpu: String) -> Result<()>
         target.engine = format!("{}-{c}", target.engine);
     }
     client::set_profile(target.profile.clone());
-    let unsupported: Vec<&String> = a.tests.iter().filter(|t| t.as_str() != "quality").collect();
+    let unsupported: Vec<&String> = a.tests.iter().filter(|t| !["quality", "context"].contains(&t.as_str())).collect();
     if !unsupported.is_empty() {
         say!("With --endpoint these tests are not run yet: {}", unsupported.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
     }
@@ -539,7 +569,7 @@ fn run_endpoint(a: &RunArgs, url: &str, probe: Value, gpu: String) -> Result<()>
     ui::start(&a.ui, ui::Theme::parse(&a.theme).context("--theme is panel, quiet or score")?, !a.no_live_text);
     let mut records: Vec<Record> = Vec::new();
     let before = records.len();
-    let mut cell = endpoint::measure(&target, &a.preset.plan(), &gpu, !a.no_concurrency, a.tests.iter().any(|t| t == "quality"), &out.join("logs"), &mut records);
+    let mut cell = endpoint::measure(&target, &a.preset.plan(), &gpu, !a.no_concurrency, a.tests.iter().any(|t| t == "quality"), (a.tests.iter().any(|t| t == "context") || a.preset == Preset::Standard).then_some(a.max_context), &out.join("logs"), &mut records);
     cell["request_records"] = json!([before, records.len()]);
     let doc = json!({
         "schema": "radeon-bench/result/1",
@@ -566,7 +596,7 @@ fn endpoint_cell(a: &RunArgs, url: &str, gpu: &str, out: &Path, index: usize, to
     say!("\n{} on {}", target.shown(), target.engine);
     client::set_profile(target.profile.clone());
     let before = records.len();
-    let mut cell = endpoint::measure_as(&target, &a.preset.plan(), gpu, !a.no_concurrency, a.tests.iter().any(|t| t == "quality"), &out.join("logs"), records, (index, total));
+    let mut cell = endpoint::measure_as(&target, &a.preset.plan(), gpu, !a.no_concurrency, a.tests.iter().any(|t| t == "quality"), (a.tests.iter().any(|t| t == "context") || a.preset == Preset::Standard).then_some(a.max_context), &out.join("logs"), records, (index, total));
     client::set_profile(client::Profile::default());
     cell["request_records"] = json!([before, records.len()]);
     Ok(cell)
@@ -885,6 +915,34 @@ fn main() -> Result<()> {
             let doc: Value = serde_json::from_str(&fs::read_to_string(folder.join("result.json"))?)?;
             fs::write(folder.join("report.html"), report::render(&doc))?;
             println!("{}", folder.join("report.html").display());
+        }
+        Cmd::Pair { first, second, names, models, memory_load, reps, lock, out } => {
+            if names.len() != 2 || names[0] == names[1] {
+                bail!("--names takes two different names");
+            }
+            let a = endpoint::discover(&first, models.first().map(|s| s.as_str()), None)?;
+            let b = endpoint::discover(&second, models.get(1).map(|s| s.as_str()), None)?;
+            let out = out.unwrap_or_else(|| engine::home().join("runs").join(format!("pair-{}", utc_now().replace([':', '-'], ""))));
+            fs::create_dir_all(&out)?;
+            let _locks = engine::exclusive(&lock)?;
+            println!("{}: {} on {}\n{}: {} on {}", names[0], a.shown(), a.engine, names[1], b.shown(), b.engine);
+            let loads: Vec<u32> = memory_load.into_iter().filter(|&k| k > 0).collect();
+            let mut doc = pair::run(&a, &b, (&names[0], &names[1]), &loads, reps)?;
+            doc["tool"] = json!({"name": env!("CARGO_PKG_NAME"), "version": env!("CARGO_PKG_VERSION")});
+            doc["started_utc"] = json!(utc_now());
+            fs::write(out.join("pair.json"), serde_json::to_string_pretty(&doc)?)?;
+            let table = pair::table(&doc);
+            fs::write(out.join("pair.md"), &table)?;
+            print!("\n{table}");
+            println!("\n{}", out.join("pair.json").display());
+        }
+        Cmd::Compare { before, after } => {
+            let read = |f: &PathBuf| -> Result<Value> { Ok(serde_json::from_str(&fs::read_to_string(f.join("result.json")).with_context(|| format!("no result.json in {}", f.display()))?)?) };
+            let lines = compare::lines(&read(&before)?, &read(&after)?);
+            if lines.is_empty() {
+                bail!("the two runs share no model on the same backend");
+            }
+            print!("{}", compare::table(&lines));
         }
         Cmd::Summary { folder } => {
             let doc: Value = serde_json::from_str(&fs::read_to_string(folder.join("result.json")).context("no result.json in that folder")?)?;

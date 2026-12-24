@@ -171,7 +171,15 @@ pub fn extras(doc: &Value) -> Vec<(u8, String)> {
         let sizes = c["context"]["sizes"].as_object().and_then(|m| m.iter().filter_map(|(k, e)| Some((k.parse::<u64>().ok()?, e))).max_by_key(|x| x.0));
         if let Some((cold, warm)) = sizes.and_then(|(_, e)| e["cold"]["time_to_first_token"]["median"].as_f64().zip(e["cached"]["time_to_first_token"]["median"].as_f64())) {
             let k = sizes.map_or(0, |s| s.0 / 1024);
-            out.push((0, format!("an input of {k}k tokens waits {cold:.1} s for the first word, {warm:.2} s once it is cached{on}")));
+            // A second send that waits about as long as the first was read again from the start.
+            let follow = sizes.and_then(|(_, e)| e["follow_up"]["time_to_first_token"]["median"].as_f64());
+            if let Some(f) = follow.filter(|f| *f < cold * crate::endpoint::REUSED_BELOW && warm >= cold * crate::endpoint::REUSED_BELOW) {
+                out.push((1, format!("an input of {k}k tokens waits {cold:.1} s for the first word and {warm:.1} s when sent again unchanged, but {f:.2} s for a follow-up question{on}")));
+            } else if warm >= cold * crate::endpoint::REUSED_BELOW {
+                out.push((1, format!("an input of {k}k tokens waits {cold:.1} s for the first word, and {warm:.1} s when sent again: nothing is reused{on}")));
+            } else {
+                out.push((0, format!("an input of {k}k tokens waits {cold:.1} s for the first word, {warm:.2} s once it is cached{on}")));
+            }
         }
         if let Some(t) = c["conversation"]["turns"].as_array().filter(|t| t.len() > 1) {
             if let Some((a, b)) = t[0]["time_to_first_token"]["median"].as_f64().zip(t[t.len() - 1]["time_to_first_token"]["median"].as_f64()) {
@@ -636,6 +644,10 @@ mod tests {
         assert_eq!(brief("context", &cell["context"]), "8k 6.9s");
         assert_eq!(brief("conversation", &cell["conversation"]), "0.60 s");
         assert_eq!(brief("openloop", &json!({})), "done");
+        let reread = json!({"context": {"sizes": {"32768": {"cold": {"time_to_first_token": {"median": 88.0}}, "cached": {"time_to_first_token": {"median": 87.1}}}}}});
+        assert_eq!(extras(&json!({"cells": [reread]})), [(1, "an input of 32k tokens waits 88.0 s for the first word, and 87.1 s when sent again: nothing is reused".to_string())]);
+        let longer = json!({"context": {"sizes": {"32768": {"cold": {"time_to_first_token": {"median": 88.0}}, "cached": {"time_to_first_token": {"median": 87.1}}, "follow_up": {"time_to_first_token": {"median": 0.9}}}}}});
+        assert_eq!(extras(&json!({"cells": [longer]}))[0].1, "an input of 32k tokens waits 88.0 s for the first word and 87.1 s when sent again unchanged, but 0.90 s for a follow-up question");
         let said: Vec<String> = extras(&json!({"cells": [cell]})).into_iter().map(|x| x.1).collect();
         assert_eq!(said, ["148 of 150 graded questions answered right", "kept 100% of its speed over 3 minutes of non-stop writing", "an input of 8k tokens waits 6.9 s for the first word, 0.06 s once it is cached", "in a 2-turn chat the wait goes from 0.69 s to 0.60 s"]);
     }

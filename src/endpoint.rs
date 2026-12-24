@@ -191,12 +191,12 @@ pub fn discover(url: &str, model: Option<&str>, name: Option<&str>) -> Result<Ta
 }
 
 /// `pairs` word-and-number pairs behind a first line no other request shares.
-fn text(pairs: u64, salt: u64) -> String {
+pub fn text(pairs: u64, salt: u64) -> String {
     let list: Vec<String> = (0..pairs).map(|i| format!("{} {}", WORDS[((i + salt) % 12) as usize], 1000 + (i * 7919 + salt) % 9000)).collect();
     format!("Session {}.\n{}{TASK}", 10_000 + salt % 90_000, list.join(" "))
 }
 
-fn payload(t: &Target, prompt: &str, max_tokens: u64) -> Value {
+fn payload(t: &Target, prompt: &str, max_tokens: u64, cache: bool) -> Value {
     client::adapt(&t.profile, json!({
         "messages": [{"role": "user", "content": prompt}],
         "stream": true,
@@ -204,14 +204,28 @@ fn payload(t: &Target, prompt: &str, max_tokens: u64) -> Value {
         "max_tokens": max_tokens,
         "temperature": TEMPERATURE,
         "seed": SEED,
-        "cache_prompt": false,
+        "cache_prompt": cache,
         "ignore_eos": true,
         "chat_template_kwargs": {"enable_thinking": false},
     }))
 }
 
-fn ask(t: &Target, prompt: &str, max_tokens: u64, origin: Instant) -> Record {
-    client::stream_text_at(&client::chat_url(t.port, &t.profile), &payload(t, prompt, max_tokens), Duration::from_secs(3600), origin).0
+pub fn ask(t: &Target, prompt: &str, max_tokens: u64, origin: Instant) -> Record {
+    client::stream_text_at(&client::chat_url(t.port, &t.profile), &payload(t, prompt, max_tokens, false), Duration::from_secs(3600), origin).0
+}
+
+/// A request the server may answer from what it kept of an earlier one. Also returns the reply.
+fn ask_again(t: &Target, prompt: &str, max_tokens: u64, origin: Instant) -> (Record, String) {
+    client::stream_text_at(&client::chat_url(t.port, &t.profile), &payload(t, prompt, max_tokens, true), Duration::from_secs(3600), origin)
+}
+
+const FOLLOW_UP: &str = "Go on with the story for a few more sentences.";
+
+/// The next turn of the same chat: the prompt, the reply it got, and one more question.
+fn ask_follow_up(t: &Target, prompt: &str, reply: &str, max_tokens: u64, origin: Instant) -> Record {
+    let mut body = payload(t, prompt, max_tokens, true);
+    body["messages"] = json!([{"role": "user", "content": prompt}, {"role": "assistant", "content": reply}, {"role": "user", "content": FOLLOW_UP}]);
+    client::stream_text_at(&client::chat_url(t.port, &t.profile), &body, Duration::from_secs(3600), origin).0
 }
 
 /// Input tokens as a straight line in the number of pairs, from two small probes.
@@ -227,7 +241,7 @@ impl Sizing {
     }
 }
 
-fn calibrate(t: &Target) -> Result<Sizing> {
+pub fn calibrate(t: &Target) -> Result<Sizing> {
     let count = |pairs: u64| -> Result<f64> {
         let r = ask(t, &text(pairs, 1), 1, Instant::now());
         match r.input_sequence_length {
@@ -264,6 +278,107 @@ pub fn judge(mut r: Record, input: u64, output: u64) -> Record {
     r
 }
 
+/// The rule for a long input: the wait for the first token is what is measured, so a reply that
+/// ends before the asked length still counts, and so does one served from a kept prompt.
+pub fn judge_long(mut r: Record, input: u64) -> Record {
+    if !r.ok {
+        return r;
+    }
+    let near = |got: u64| (got as f64 - input as f64).abs() <= input as f64 * INPUT_TOLERANCE;
+    let problem = match (r.input_sequence_length, r.output_sequence_length) {
+        (None, _) | (_, None) => Some("no_token_counts"),
+        (_, Some(0)) => Some("truncated"),
+        (Some(i), _) if !near(i) => Some("input_length_mismatch"),
+        _ => None,
+    };
+    if let Some(p) = problem {
+        r.ok = false;
+        r.failure = Some(p.into());
+    }
+    r
+}
+
+/// An "again" wait under this share of the first wait means the server reused what it had read.
+pub const REUSED_BELOW: f64 = 0.2;
+
+/// One long input per size, sent a first time, then again unchanged, then as the start of a chat
+/// that goes on for one more turn. A server we did not start cannot be told to forget a prompt,
+/// so every first send uses a prompt no request has used before. The second send and the
+/// follow-up show whether the server reuses what it read: an engine may reuse a saved prompt
+/// only when the new one is longer, so the two are told apart.
+/// Sizes go up until one does not fit: the first size whose first sends all fail ends the test.
+fn long_input(t: &Target, sizing: &Sizing, context: Option<u64>, cap: u64, tag: &str, label: &str, records: &mut Vec<Record>) -> Value {
+    let out_tokens = crate::workloads::CONTEXT_OUTPUT;
+    let sizes: Vec<u64> = crate::workloads::CONTEXT_SIZES.iter().copied().filter(|&s| s <= cap && context.is_none_or(|c| s + out_tokens + 64 <= c)).collect();
+    let name = |s: u64| if s < 1024 { format!("{s} in") } else { format!("{}k in", s / 1024) };
+    crate::ui::board("long input", "first / again / follow-up", &sizes.iter().map(|s| name(*s)).collect::<Vec<_>>());
+    let origin = Instant::now();
+    let mut out = Map::new();
+    let mut stopped = Value::Null;
+    for (n, &size) in sizes.iter().enumerate() {
+        crate::ui::board_row(&name(size), None, "", 1);
+        let pairs = sizing.pairs_for(size);
+        let (mut cold, mut again, mut follow): (Vec<Record>, Vec<Record>, Vec<Record>) = (Vec::new(), Vec::new(), Vec::new());
+        for k in 0..2u64 {
+            let prompt = text(pairs, 5_000_000 + size * 10 + k);
+            let (first, reply) = ask_again(t, &prompt, out_tokens, origin);
+            let first = judge_long(first, size);
+            let fine = first.ok;
+            cold.push(first);
+            if fine {
+                again.push(judge_long(ask_again(t, &prompt, out_tokens, origin).0, size));
+                // The follow-up is longer than the prompt by the reply and the question.
+                let mut f = ask_follow_up(t, &prompt, &reply, out_tokens, origin);
+                if f.ok && (f.input_sequence_length.is_none_or(|n| (n as f64) < size as f64 * (1.0 - INPUT_TOLERANCE)) || f.output_sequence_length.unwrap_or(0) == 0) {
+                    f.ok = false;
+                    f.failure = Some("no_token_counts".into());
+                }
+                follow.push(f);
+            }
+        }
+        let c = metrics::aggregate(&cold.iter().collect::<Vec<_>>());
+        let w = metrics::aggregate(&again.iter().collect::<Vec<_>>());
+        let f = metrics::aggregate(&follow.iter().collect::<Vec<_>>());
+        let (cold_s, again_s, follow_s) = (c.time_to_first_token.median, w.time_to_first_token.median, f.time_to_first_token.median);
+        for (list, kind) in [(&mut cold, "cold"), (&mut again, "cached"), (&mut follow, "followup")] {
+            for r in list.iter_mut() {
+                r.tier = Some(format!("context-{kind}-{size}/{out_tokens}"));
+                r.cell = Some(label.to_string());
+            }
+        }
+        let failure = cold.iter().find_map(|r| r.failure.clone());
+        let cached_tokens = again.iter().filter_map(|r| r.server_cache_n).max();
+        let follow_cached = follow.iter().filter_map(|r| r.server_cache_n).max();
+        records.extend(cold);
+        records.extend(again);
+        records.extend(follow);
+        let Some(cold_s) = cold_s else {
+            let why = failure.unwrap_or_else(|| "no answer".into());
+            crate::say!("  {tag} context {size}: not answered ({why}); larger inputs are not tried");
+            crate::ui::board_row(&name(size), None, "did not fit", 3);
+            stopped = json!({"size": size, "reason": why, "not_tried": sizes[n + 1..]});
+            break;
+        };
+        let share = again_s.map(|a| a / cold_s);
+        let follow_share = follow_s.map(|a| a / cold_s);
+        let shown = |v: Option<f64>| v.map_or("-".to_string(), |a| format!("{a:.2}s"));
+        crate::say!("  {tag} context {size}: first token {cold_s:.2} s, sent again {}, follow-up {}", shown(again_s), shown(follow_s));
+        crate::ui::board_row(&name(size), share, &format!("{cold_s:.1}s / {} / {}", shown(again_s), shown(follow_s)), 2);
+        out.insert(size.to_string(), json!({"cold": c, "cached": w, "follow_up": f, "cached_tokens": cached_tokens, "follow_up_cached_tokens": follow_cached,
+            "again_share_of_first": share, "reused": share.map(|x| x < REUSED_BELOW), "follow_up_share_of_first": follow_share, "follow_up_reused": follow_share.map(|x| x < REUSED_BELOW)}));
+    }
+    if out.is_empty() {
+        return json!({"status": "failed", "failure": "untested", "detail": stopped["reason"], "stopped": stopped});
+    }
+    // The verdict is read at the largest size that was answered: small inputs are quick either way.
+    let largest = sizes.iter().rev().find_map(|s| out.get(&s.to_string())).cloned().unwrap_or(Value::Null);
+    let mut v = json!({"status": "complete", "output_tokens": out_tokens, "sizes": out, "second_send_reuses_the_first": largest["reused"], "follow_up_reuses_the_first": largest["follow_up_reused"], "prompts_per_size": 2});
+    if !stopped.is_null() {
+        v["stopped"] = stopped;
+    }
+    v
+}
+
 pub fn identity(t: &Target, gpu: &str) -> Value {
     json!({
         "kind": "endpoint", "gpu": gpu, "engine": t.engine, "engine_version": t.version, "model": t.shown(),
@@ -276,13 +391,15 @@ pub fn digest(id: &Value) -> String {
 }
 
 /// Measure the model the server is hosting. Returns the cell; request records go to `records`.
-pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quality: bool, logs: &Path, records: &mut Vec<Record>) -> Value {
-    measure_as(t, plan, gpu, concurrency, with_quality, logs, records, (1, 1))
+/// `long` turns the long-input test on and is the largest input it may try.
+#[allow(clippy::too_many_arguments)]
+pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quality: bool, long: Option<u64>, logs: &Path, records: &mut Vec<Record>) -> Value {
+    measure_as(t, plan, gpu, concurrency, with_quality, long, logs, records, (1, 1))
 }
 
 /// `measure`, as cell `place.0` of `place.1` in a run that has other cells too.
 #[allow(clippy::too_many_arguments)]
-pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quality: bool, logs: &Path, records: &mut Vec<Record>, place: (usize, usize)) -> Value {
+pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quality: bool, long: Option<u64>, logs: &Path, records: &mut Vec<Record>, place: (usize, usize)) -> Value {
     let tag = format!("{}-{}", t.shown(), t.engine);
     let id = identity(t, gpu);
     // Ollama adds `:latest` when no tag is given; the same model is listed under one name.
@@ -296,6 +413,9 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
     let mut steps = vec!["size prompts", "speed"];
     if concurrency {
         steps.push("several users");
+    }
+    if long.is_some() {
+        steps.push("long input");
     }
     if with_quality {
         steps.push("quality");
@@ -405,6 +525,16 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
         if concurrency {
             crate::ui::users(1);
             crate::ui::result(&format!("{best:.1}"), true);
+        }
+        if let Some(cap) = long {
+            crate::ui::step("long input");
+            let from = recording.elapsed().as_secs_f64();
+            let at = records.len();
+            let v = long_input(t, &sizing, context, cap, &tag, &label, records);
+            let (read, write) = sensors::request_spans(&records[at..], from);
+            spans.extend([("long_input_read", read), ("long_input_write", write)]);
+            crate::ui::result(&crate::screens::brief("context", &v), v["status"] == "complete");
+            cell["context"] = v;
         }
         if with_quality {
             crate::ui::step("quality");
@@ -569,7 +699,12 @@ mod tests {
         assert_eq!(Target { model: "owner/repo:Q4".into(), ..t.clone() }.shown(), "owner/repo:Q4");
         let plan = Plan { tiers: vec![(512, 16), (2048, 32)], reps: 3, levels: vec![2], level_duration: Duration::from_millis(300), level_warmup: Duration::from_millis(50) };
         let mut records = Vec::new();
-        let cell = measure(&t, &plan, "Radeon Test", true, false, Path::new("/nonexistent"), &mut records);
+        let cell = measure(&t, &plan, "Radeon Test", true, false, Some(2048), Path::new("/nonexistent"), &mut records);
+        // The stand-in reads every prompt in the same time, so a second send is not seen as reused.
+        let long = &cell["context"];
+        assert_eq!((long["status"].as_str(), long["second_send_reuses_the_first"].as_bool()), (Some("complete"), Some(false)));
+        assert_eq!(long["sizes"].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()), Some(vec!["2048".to_string(), "512".to_string()]));
+        assert_eq!((long["sizes"]["2048"]["cached"]["request_count"].as_u64(), long["sizes"]["2048"]["follow_up"]["request_count"].as_u64(), long["follow_up_reuses_the_first"].as_bool()), (Some(2), Some(2), Some(false)));
         assert_eq!(cell["status"], "complete", "{}", cell["detail"]);
         assert_eq!((cell["backend"].as_str(), cell["evidence"]["verdict"].as_str()), (Some("ollama"), Some(VERDICT)));
         let tier = &cell["single"]["2048/32"];
@@ -580,6 +715,15 @@ mod tests {
         let named = discover(&format!("http://127.0.0.1:{port}/v1"), Some("new-model:latest"), Some("My Engine!")).unwrap();
         assert_eq!(named.engine, "myengine");
         assert_ne!(text(10, 1).lines().next(), text(10, 2).lines().next());
+    }
+
+    #[test]
+    fn a_long_input_counts_when_the_reply_ends_early_or_the_prompt_was_kept() {
+        let base = Record { ok: true, input_sequence_length: Some(32300), output_sequence_length: Some(77), finish_reason: Some("stop".into()), ..Default::default() };
+        assert!(judge_long(base.clone(), 32768).ok);
+        assert!(judge_long(Record { server_cache_n: Some(32000), ..base.clone() }, 32768).ok);
+        assert_eq!(judge_long(Record { output_sequence_length: Some(0), ..base.clone() }, 32768).failure.as_deref(), Some("truncated"));
+        assert_eq!(judge_long(Record { input_sequence_length: Some(30000), ..base }, 32768).failure.as_deref(), Some("input_length_mismatch"));
     }
 
     #[test]
