@@ -1,0 +1,61 @@
+# Commands
+
+Every command and option of `aab`, with what each test does. The short version is in the [README](../README.md).
+
+## Install
+
+The command is `aab`.
+
+~~~sh
+cargo install amd-ai-bench --locked                # from crates.io
+brew install Keith-CY/tap/amd-ai-bench             # Homebrew, on Linux or macOS
+nix run github:Keith-CY/amd-ai-bench -- probe      # Nix, without installing
+nix profile install github:Keith-CY/amd-ai-bench   # Nix, installed
+~~~
+
+Each [release](https://github.com/Keith-CY/amd-ai-bench/releases) also carries a static Linux x86_64 binary with a checksum. On NixOS, add the flake as an input and put `inputs.amd-ai-bench.packages.${pkgs.system}.default` in `environment.systemPackages`.
+
+Measuring needs Linux on an AMD machine. On other systems the tool still builds the board, shows a finished run and previews the dashboard (`aab demo`).
+
+## Commands
+
+~~~sh
+aab probe                 # firmware, kernel, memory split, GPU, sensors
+aab models                # pinned models and whether each fits
+aab run                   # quick preset: about ten minutes per model
+aab run --preset standard # longer rounds, concurrency to 32, long inputs, soak, llama-bench
+aab run --tests openloop,conversation   # opt-in: fixed arrival rates, one growing chat
+aab run --models quant    # both precisions of the same model, compared in the report
+aab run --tests image --image-only      # image generation with stable-diffusion.cpp, ROCm and Vulkan
+aab run --tests sweep                   # thread counts and batch sizes, and a CPU-only baseline
+aab run --endpoint http://localhost:11434/v1   # measure a server you started: Ollama, FastFlowLM, vLLM, ...
+aab run --model ~/models/my-model-Q4_K_M.gguf   # your own GGUF file (first part of a split model); repeatable
+aab run --model hf:<owner>/<repo>:Q4_K_M        # or one from Hugging Face; also hf:<owner>/<repo>/<file.gguf>
+aab run --engine-dir ~/llama.cpp/build/bin --engine-backend vulkan   # your own llama.cpp build: vulkan, rocm or cpu
+aab run --replay requests.jsonl                  # time your own recorded requests; only sizes, times and reply checksums are kept
+aab engines               # servers already running on this machine: Ollama, LM Studio, vLLM, llama.cpp, ...
+aab run --theme quiet                   # dashboard look: panel (default), quiet or score; --ui off prints plain lines
+aab demo                                # preview the dashboard with made-up numbers, no GPU needed
+aab run --yes                           # skip the page that shows the plan (models, engines, time) before a run
+aab run --also-endpoint http://localhost:11434/v1   # after the built-in engines, also measure a server you started
+aab status                              # one line about the run in progress; `watch` follows it read-only, `top` shows only the GPU counters
+aab summary <run folder>  # show a finished run's summary page again; rewrites card.svg and table.md
+aab compare <before> <after>   # two runs side by side: what clearly changed
+aab pair <url> <url> --names gpu,npu   # two servers you started: each alone, beside a memory load, and both at once
+aab submit <run folder>   # check a run and write its arena submission file; uploads nothing
+aab arena <submissions> <site>   # build the static leaderboard
+~~~
+
+With `--endpoint` the tool measures the model a local server is hosting, so any engine and any model can be compared on the same machine. The server must be on this machine and report token counts. The engine is recognised where it can be (llama.cpp, Ollama, FastFlowLM, LM Studio, vLLM); `--endpoint-name` names it otherwise, and `--endpoint-channel rocm|vulkan|cpu|npu` says how it reaches the hardware. A result is listed as engine and channel, for example `ollama · ROCm` or `fastflowlm · NPU`. What the tool cannot read from another engine's log is shown as that engine's own claim, not as a verified fact. With `--tests context` (or the standard preset) it also sends long inputs of growing size, each a first time, then again unchanged, then with a follow-up question after its reply, and says whether the second send and the follow-up were answered from what the server had already read; sizes go up to `--max-context` and stop at the first one the server does not accept.
+
+`aab pair` is for a chip whose CPU, GPU and NPU share one memory bus: start one server on each (for example llama.cpp on the GPU and FastFlowLM on the NPU) and give both addresses. Each is measured alone, then beside 1, 2 and 4 threads that copy memory (`--memory-load`, 0 for none), then both at once; the table says how much of its reading and writing speed each keeps, and how much memory traffic the load keeps beside it. `pair.json` also holds package power and GPU use for every point. `aab compare` reads two run folders and marks a value as better or worse only when the two runs' lowest-to-highest ranges do not overlap and the medians are at least 10% apart (`--floor`): two runs of the same thing can differ by several percent.
+
+`--replay` takes a file with one chat-completions request body per line, as an application sent it, and sends the requests unchanged: one after another, then several at a time (`--replay-concurrency 1,4`), optionally with a pause between them (`--replay-gap 0,10`). It reports requests a minute, the wait for the first word, tokens a second, how much input the engine reused, and whether two engines gave the same reply. The requests and replies are not stored and not shown on the dashboard; results hold sizes, times and a checksum of each reply. It works with the built-in engines and with `--endpoint`. These figures describe your file, so compare them with each other, not with the fixed tests. [docs/replay-example.jsonl](replay-example.jsonl) is a made-up file of twelve requests to try it with.
+
+
+
+## Building and the ROCm runtime
+
+All dependencies are pure Rust, so a C compiler is needed only as the linker for build scripts. Downloads use the system `curl`. The ROCm backend needs an extracted ROCm distribution, passed with `--rocm-runtime` or found as a `runtime-*` folder next to a `--search` path. When there is none, the distribution pinned for the GPU family in [`localbench/runtimes.json`](../localbench/runtimes.json) is downloaded, checked against its SHA-256 and unpacked under `~/amd-ai-bench`; `--offline` forbids the download. The two opt-in tests, the precision comparison and the runtime download are unit-tested against a scripted server and have not yet run on the reference host. Timing follows the metric definitions of NVIDIA AIPerf 0.15. Each cell records what the engine actually placed on the GPU, and a cell that fails is reported as failed, never rerun on another backend.
+
+[`localbench/`](../localbench/README.md) is the earlier Python prototype of the same core. The Rust tool reads its two registry files.

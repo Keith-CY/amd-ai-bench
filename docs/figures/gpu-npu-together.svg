@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-label="GPU and NPU at once: the GPU keeps 91 to 94% of its speed, the NPU 72 to 73%">
+<rect width="960" height="400" rx="14" fill="#050505"/>
+<text x="40" y="52" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="22" font-weight="600" fill="#f2f0ea" text-anchor="start">GPU and NPU at once: the GPU keeps 91 to 94% of its speed, the NPU 72 to 73%</text>
+<text x="40" y="80" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="400" fill="#8f8a80" text-anchor="start">One Qwen4 35B on each, both working · Ryzen AI Max 390 · speed kept, against each engine alone</text>
+<text x="40" y="147" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="16" font-weight="400" fill="#f2f0ea" text-anchor="start">GPU · reading a prompt</text>
+<rect x="300" y="128" width="400" height="26" rx="4" fill="#24221e"/>
+<rect x="300" y="128" width="362.0" height="26" rx="4" fill="#cfcac0"/>
+<text x="716" y="147" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="16" font-weight="600" fill="#f2f0ea" text-anchor="start">90.5%</text>
+<text x="784" y="147" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="start">1,188.3 → 1,075.8</text>
+<text x="40" y="203" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="16" font-weight="400" fill="#f2f0ea" text-anchor="start">GPU · writing a reply</text>
+<rect x="300" y="184" width="400" height="26" rx="4" fill="#24221e"/>
+<rect x="300" y="184" width="375.2" height="26" rx="4" fill="#cfcac0"/>
+<text x="716" y="203" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="16" font-weight="600" fill="#f2f0ea" text-anchor="start">93.8%</text>
+<text x="784" y="203" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="start">44.8 → 42.0</text>
+<text x="40" y="259" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="16" font-weight="400" fill="#f2f0ea" text-anchor="start">NPU · reading a prompt</text>
+<rect x="300" y="240" width="400" height="26" rx="4" fill="#24221e"/>
+<rect x="300" y="240" width="293.2" height="26" rx="4" fill="#ffb224"/>
+<text x="716" y="259" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="16" font-weight="600" fill="#f2f0ea" text-anchor="start">73.3%</text>
+<text x="784" y="259" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="start">250.4 → 183.5</text>
+<text x="40" y="315" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="16" font-weight="400" fill="#f2f0ea" text-anchor="start">NPU · writing a reply</text>
+<rect x="300" y="296" width="400" height="26" rx="4" fill="#24221e"/>
+<rect x="300" y="296" width="286.8" height="26" rx="4" fill="#ffb224"/>
+<text x="716" y="315" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="16" font-weight="600" fill="#f2f0ea" text-anchor="start">71.7%</text>
+<text x="784" y="315" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="start">12.9 → 9.2</text>
+<text x="40" y="370" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="start">tokens/s alone → together. With both engines loaded this machine also reset by itself 3 times in 24 hours.</text>
+</svg>

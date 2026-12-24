@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="960" height="460" role="img" aria-label="Several users at once on the GPU: total output grows slowly past 4">
+<rect width="960" height="460" rx="14" fill="#050505"/>
+<text x="40" y="52" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="22" font-weight="600" fill="#f2f0ea" text-anchor="start">Several users at once on the GPU: total output grows slowly past 4</text>
+<text x="40" y="80" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="400" fill="#8f8a80" text-anchor="start">Qwen4-35B-A3B Q4 · Ryzen AI Max 390, Radeon 8050S · 2,048 tokens in, 256 out · 180 s a level, no failed requests</text>
+<line x1="90" y1="380.0" x2="790" y2="380.0" stroke="#24221e" stroke-width="1"/>
+<text x="78" y="385.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="end">0</text>
+<line x1="90" y1="315.0" x2="790" y2="315.0" stroke="#24221e" stroke-width="1"/>
+<text x="78" y="320.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="end">25</text>
+<line x1="90" y1="250.0" x2="790" y2="250.0" stroke="#24221e" stroke-width="1"/>
+<text x="78" y="255.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="end">50</text>
+<line x1="90" y1="185.0" x2="790" y2="185.0" stroke="#24221e" stroke-width="1"/>
+<text x="78" y="190.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="end">75</text>
+<line x1="90" y1="120.0" x2="790" y2="120.0" stroke="#24221e" stroke-width="1"/>
+<text x="78" y="125.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="end">100</text>
+<text x="90.0" y="406" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="middle">1</text>
+<text x="230.0" y="406" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="middle">2</text>
+<text x="370.0" y="406" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="middle">4</text>
+<text x="510.0" y="406" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="middle">8</text>
+<text x="650.0" y="406" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="middle">16</text>
+<text x="790.0" y="406" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="middle">32</text>
+<text x="790" y="432" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="end">requests at once</text>
+<text x="90" y="106" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="start">total tokens/s</text>
+<polyline points="90.0,286.7 230.0,253.6 370.0,220.9 510.0,205.3 650.0,208.1 790.0,185.3" fill="none" stroke="#cfcac0" stroke-width="2" stroke-linejoin="round"/>
+<rect x="85.5" y="282.2" width="9" height="9" fill="#cfcac0" stroke="#050505" stroke-width="2"/>
+<rect x="225.5" y="249.1" width="9" height="9" fill="#cfcac0" stroke="#050505" stroke-width="2"/>
+<rect x="365.5" y="216.4" width="9" height="9" fill="#cfcac0" stroke="#050505" stroke-width="2"/>
+<rect x="505.5" y="200.8" width="9" height="9" fill="#cfcac0" stroke="#050505" stroke-width="2"/>
+<rect x="645.5" y="203.6" width="9" height="9" fill="#cfcac0" stroke="#050505" stroke-width="2"/>
+<rect x="785.5" y="180.8" width="9" height="9" fill="#cfcac0" stroke="#050505" stroke-width="2"/>
+<text x="806.0" y="190.26" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#f2f0ea" text-anchor="start">Vulkan  75</text>
+<polyline points="90.0,292.1 230.0,256.0 370.0,220.6 510.0,208.9 650.0,188.4 790.0,165.0" fill="none" stroke="#ffb224" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="90.0" cy="292.1" r="5" fill="#ffb224" stroke="#050505" stroke-width="2"/>
+<circle cx="230.0" cy="256.0" r="5" fill="#ffb224" stroke="#050505" stroke-width="2"/>
+<circle cx="370.0" cy="220.6" r="5" fill="#ffb224" stroke="#050505" stroke-width="2"/>
+<circle cx="510.0" cy="208.9" r="5" fill="#ffb224" stroke="#050505" stroke-width="2"/>
+<circle cx="650.0" cy="188.4" r="5" fill="#ffb224" stroke="#050505" stroke-width="2"/>
+<circle cx="790.0" cy="165.0" r="5" fill="#ffb224" stroke="#050505" stroke-width="2"/>
+<text x="806.0" y="169.98" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#f2f0ea" text-anchor="start">ROCm  83</text>
+<text x="380.0" y="247.4" font-family="ui-sans-serif,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#8f8a80" text-anchor="start">61 at 4</text>
+</svg>
