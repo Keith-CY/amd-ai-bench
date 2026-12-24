@@ -537,6 +537,7 @@ pub fn render(doc: &Value) -> String {
         })
         .collect();
     h.push_str(&table(&["Model", "Backend", "Placement", "Layers", "Model buffers", "Peak VRAM, GiB", "Least free RAM, GiB", "Disabled or on CPU", "Cell"], &rows, 99));
+    h.push_str(&phases_table(&cells));
     h.push_str("</div>");
     if cells.is_empty() {
         h.truncate(before_engine);
@@ -567,6 +568,27 @@ pub fn render(doc: &Value) -> String {
 /// Output-quality check: correct answers per category for each backend, and whether two backends
 /// that ran the same model graded the same questions the same way. Counts only: with about 30
 /// questions per category a percentage would suggest a precision that is not there.
+/// What the machine was doing while a model loaded, read prompts and wrote replies.
+fn phases_table(cells: &[Value]) -> String {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for c in cells {
+        for (key, name) in [("load", "Loading the model"), ("read_prompt", "Reading prompts"), ("write_reply", "Writing replies")] {
+            let p = &c["phases"][key];
+            if !p.is_object() {
+                continue;
+            }
+            let n = |k: &str| p[k].as_f64().map_or("–".into(), fmt);
+            let count = |k: &str| p[k].as_f64().map_or("–".into(), |v| format!("{v:.0}"));
+            rows.push(vec![esc(c["model"].as_str().unwrap_or("")), backend_name(c["backend"].as_str().unwrap_or("")), name.into(), n("seconds"), n("gpu_busy_mean_percent"), n("soc_power_mean_w"), n("vram_used_peak_gib"), n("gtt_used_peak_gib"), n("mem_available_min_gib"), count("major_faults"), count("swapped_out_pages")]);
+        }
+    }
+    if rows.is_empty() {
+        return String::new();
+    }
+    format!("<h3>By phase</h3><p class=sub>One-user test only. Power is the whole chip as it reports itself, not outlet power. Faults read from disk and pages swapped out are for the whole machine.</p>{}",
+        table(&["Model", "Backend", "Phase", "Seconds", "GPU busy, %", "Package power, W", "Peak VRAM, GiB", "Peak shared (GTT), GiB", "Least free RAM, GiB", "Faults read from disk", "Pages swapped out"], &rows, 3))
+}
+
 fn quality_section(cells: &[Value], models: &[String]) -> String {
     use crate::quality::{agreement, CATEGORIES};
     if !cells.iter().any(|c| c["quality"].is_object()) {

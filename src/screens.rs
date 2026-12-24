@@ -161,6 +161,9 @@ pub fn extras(doc: &Value) -> Vec<(u8, String)> {
         if let Some((right, n)) = c["quality"]["overall"]["correct"].as_u64().zip(c["quality"]["overall"]["items"].as_u64()) {
             out.push((0, format!("{right} of {n} graded questions answered right{on}")));
         }
+        if let Some((read, write)) = c["phases"]["read_prompt"]["soc_power_mean_w"].as_f64().zip(c["phases"]["write_reply"]["soc_power_mean_w"].as_f64()) {
+            out.push((0, format!("draws {read:.0} W reading a prompt and {write:.0} W writing the reply{on}")));
+        }
         if let Some(kept) = c["sustained"]["retention"].as_f64() {
             let minutes = c["sustained"]["seconds"].as_u64().unwrap_or(0) / 60;
             out.push((if kept >= 0.95 { 0 } else { 1 }, format!("kept {:.0}% of its speed over {minutes} minutes of non-stop writing{on}", (kept * 100.0).min(100.0))));
