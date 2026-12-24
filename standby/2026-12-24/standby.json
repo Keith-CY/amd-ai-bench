@@ -1,0 +1,80 @@
+{
+ "rows": [
+  {
+   "state": "nothing running",
+   "package_power_w": 3.3,
+   "power_min_w": 2.9,
+   "power_max_w": 7.1,
+   "gpu_busy_percent": 0.0,
+   "cpu_temp_c": 23.2,
+   "vram_used_gib": 0.18,
+   "ram_available_gib": 28.08,
+   "engine_rss_gib": null,
+   "samples": 60
+  },
+  {
+   "state": "llama.cpp Vulkan waiting",
+   "ready_seconds": 9.5,
+   "package_power_w": 3.1,
+   "power_min_w": 2.9,
+   "power_max_w": 3.5,
+   "gpu_busy_percent": 0.0,
+   "cpu_temp_c": 23.6,
+   "vram_used_gib": 21.89,
+   "ram_available_gib": 16.68,
+   "engine_rss_gib": 11.1,
+   "samples": 60
+  },
+  {
+   "state": "llama.cpp ROCm waiting",
+   "ready_seconds": 10.5,
+   "package_power_w": 3.1,
+   "power_min_w": 2.9,
+   "power_max_w": 3.3,
+   "gpu_busy_percent": 0.0,
+   "cpu_temp_c": 23.7,
+   "vram_used_gib": 22.21,
+   "ram_available_gib": 16.47,
+   "engine_rss_gib": 11.85,
+   "samples": 60
+  },
+  {
+   "state": "llama.cpp CPU waiting",
+   "ready_seconds": 11.2,
+   "package_power_w": 3.2,
+   "power_min_w": 3.0,
+   "power_max_w": 3.6,
+   "gpu_busy_percent": 0.0,
+   "cpu_temp_c": 23.9,
+   "vram_used_gib": 0.18,
+   "ram_available_gib": 22.44,
+   "engine_rss_gib": 27.58,
+   "samples": 60
+  },
+  {
+   "state": "FastFlowLM NPU waiting",
+   "ready_seconds": 9.5,
+   "package_power_w": 3.1,
+   "power_min_w": 3.0,
+   "power_max_w": 3.4,
+   "gpu_busy_percent": 0.0,
+   "cpu_temp_c": 24.2,
+   "vram_used_gib": 0.18,
+   "ram_available_gib": 23.42,
+   "engine_rss_gib": 5.93,
+   "samples": 60
+  },
+  {
+   "state": "nothing running, end",
+   "package_power_w": 3.1,
+   "power_min_w": 2.9,
+   "power_max_w": 3.5,
+   "gpu_busy_percent": 0.0,
+   "cpu_temp_c": 23.8,
+   "vram_used_gib": 0.18,
+   "ram_available_gib": 28.14,
+   "engine_rss_gib": null,
+   "samples": 60
+  }
+ ]
+}
