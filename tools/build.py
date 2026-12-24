@@ -60,7 +60,7 @@ def chart_power():
     rd = [(r["power_w"], k, f"reading {int(r['share']*100)}%") for r, k in rows if k and r["mode"] == "read"]
     s += f'<polyline fill="none" stroke="{SIG}" stroke-width="2" stroke-linejoin="round" points="{" ".join(f"{xs(p):.1f},{ys(v):.1f}" for p, v, _ in wr)}"/>'
     for p, v, lab in wr:
-        s += mark("npu", round(xs(p), 1), round(ys(v), 1), SIG, title=f"GPU {lab}: {p} W, NPU keeps {v:.0f}%")
+        s += mark("npu", round(xs(p), 1), round(ys(v), 1), SIG, title=f"{lab if lab == 'GPU idle' else 'GPU ' + lab}: {p} W, NPU keeps {v:.0f}%")
         s += f'<text x="{xs(p)-10}" y="{ys(v)+22}" text-anchor="end" class="l" fill="{INK}">{lab}</text>' if lab != "GPU idle" else f'<text x="{xs(p)}" y="{ys(v)-14}" text-anchor="middle" class="l" fill="{INK}">{lab}</text>'
     for p, v, lab in rd:
         s += mark("npu", round(xs(p), 1), round(ys(v), 1), INK, hollow=True, title=f"GPU {lab}: {p} W, NPU keeps {v:.0f}%")
@@ -182,7 +182,7 @@ footer{{margin-top:110px;color:var(--mute);font-size:13px}}
 
 <section>
 <h2>The NPU's loss follows how hard the GPU works, with a knee near 85 W</h2>
-<p class=note>NPU reply speed kept against package power, as the GPU engine is busy a larger share of the time. A quarter of the time costs the NPU 1%. All of the time costs it a quarter. The loss is not shared out by time: below about 85 W almost nothing is lost, above it about 0.7% for each watt.</p>
+<p class=note>NPU reply speed kept against package power, as the GPU engine is busy a larger share of the time. A quarter of the time costs the NPU 2%. All of the time costs it a quarter. The loss is not shared out by time: below about 85 W almost nothing is lost, above it about 0.7% for each watt.</p>
 <div class=shell><div class=core>
 <div class=key><span><svg viewBox="-8 -8 16 16"><path d="M0-6.5 6.5 5-6.5 5z" fill="{SIG}"/></svg>GPU writing replies</span><span><svg viewBox="-8 -8 16 16"><path d="M0-6.5 6.5 5-6.5 5z" fill="#0c0c0c" stroke="{INK}" stroke-width="2"/></svg>GPU reading prompts</span></div>
 <div class=scroll>{chart_power()}</div>
