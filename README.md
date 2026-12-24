@@ -37,10 +37,12 @@ More, in the same run: the NPU writes 14 tokens/s on 58 W where the GPU writes 4
 ## Quick start
 
 ~~~sh
-cargo install amd-ai-bench --locked   # the command is aab; Homebrew, Nix and a static binary are in docs/commands.md
-aab probe                             # what the tool sees: firmware, kernel, memory split, GPU, sensors
-aab run                               # about ten minutes per model; writes report.html
+cargo install amd-ai-bench --locked   # the command is aab
+aab probe                             # what the tool sees
+aab run                               # about ten minutes per model
 ~~~
+
+`aab probe` lists firmware, kernel, memory split, GPU and sensors; `aab run` writes `report.html`. Homebrew, Nix and a static binary are in [Commands](docs/commands.md).
 
 To measure a server you already run (Ollama, FastFlowLM, LM Studio, vLLM, your own llama.cpp): `aab run --endpoint http://localhost:11434/v1`.
 
