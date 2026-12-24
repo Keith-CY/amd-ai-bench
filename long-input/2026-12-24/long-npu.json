@@ -1,0 +1,50 @@
+{
+ "label": "FastFlowLM NPU",
+ "target_input_tokens": 32768,
+ "rows": [
+  {
+   "rep": 1,
+   "kind": "cold",
+   "prompt_tokens": 32308,
+   "completion_tokens": 77,
+   "first_token_seconds": 89.18,
+   "prompt_tokens_per_second": 362.3,
+   "reply_tokens_per_second": 12.5,
+   "read_power_w": 95.2,
+   "write_power_w": 57.2
+  },
+  {
+   "rep": 1,
+   "kind": "again",
+   "prompt_tokens": 32308,
+   "completion_tokens": 77,
+   "first_token_seconds": 88.13,
+   "prompt_tokens_per_second": 366.6,
+   "reply_tokens_per_second": 13.2,
+   "read_power_w": 92.3,
+   "write_power_w": 63.3
+  },
+  {
+   "rep": 2,
+   "kind": "cold",
+   "prompt_tokens": 32301,
+   "completion_tokens": 60,
+   "first_token_seconds": 86.9,
+   "prompt_tokens_per_second": 371.7,
+   "reply_tokens_per_second": 13.2,
+   "read_power_w": 92.1,
+   "write_power_w": 62.2
+  },
+  {
+   "rep": 2,
+   "kind": "again",
+   "prompt_tokens": 32301,
+   "completion_tokens": 60,
+   "first_token_seconds": 86.1,
+   "prompt_tokens_per_second": 375.2,
+   "reply_tokens_per_second": 13.5,
+   "read_power_w": 91.8,
+   "write_power_w": 64.6
+  }
+ ]
+}

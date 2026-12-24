@@ -1,0 +1,50 @@
+{
+ "label": "llama.cpp CPU",
+ "target_input_tokens": 32768,
+ "rows": [
+  {
+   "rep": 1,
+   "kind": "cold",
+   "prompt_tokens": 32308,
+   "completion_tokens": 128,
+   "first_token_seconds": 241.88,
+   "prompt_tokens_per_second": 133.6,
+   "reply_tokens_per_second": 21.8,
+   "read_power_w": 86.2,
+   "write_power_w": 77.9
+  },
+  {
+   "rep": 1,
+   "kind": "again",
+   "prompt_tokens": 32308,
+   "completion_tokens": 128,
+   "first_token_seconds": 0.1,
+   "prompt_tokens_per_second": 311277.6,
+   "reply_tokens_per_second": 22.4,
+   "read_power_w": null,
+   "write_power_w": 72.4
+  },
+  {
+   "rep": 2,
+   "kind": "cold",
+   "prompt_tokens": 32301,
+   "completion_tokens": 128,
+   "first_token_seconds": 242.14,
+   "prompt_tokens_per_second": 133.4,
+   "reply_tokens_per_second": 22.2,
+   "read_power_w": 85.6,
+   "write_power_w": 77.6
+  },
+  {
+   "rep": 2,
+   "kind": "again",
+   "prompt_tokens": 32301,
+   "completion_tokens": 128,
+   "first_token_seconds": 0.11,
+   "prompt_tokens_per_second": 295049.7,
+   "reply_tokens_per_second": 22.3,
+   "read_power_w": null,
+   "write_power_w": 72.4
+  }
+ ]
+}
