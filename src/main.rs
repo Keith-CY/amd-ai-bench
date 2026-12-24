@@ -319,12 +319,15 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
     let base = ServerParams::default();
     let id = registry::identity(gpu, backend, model_id, &base)?;
     let mut cell = json!({"digest": registry::digest(&id), "identity": id});
-    let recorder = sensors::record(Duration::from_secs(1));
+    let recorder = sensors::record(sensors::INTERVAL);
     let recording = Instant::now();
     let mut window: Option<(f64, f64, u64)> = None;
+    let mut spans: Vec<(&str, Vec<(f64, f64)>)> = Vec::new();
     let outcome = (|| -> Result<()> {
         ui::step("load");
+        let loading = recording.elapsed().as_secs_f64();
         let (server, proof) = start(ctx, &tag, &base)?;
+        spans.push(("load", vec![(loading, recording.elapsed().as_secs_f64())]));
         ui::result(&format!("{:.0} s", server.startup_seconds), true);
         ui::engine(engine_facts(&proof));
         ui::step("speed");
@@ -363,6 +366,8 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
         cell["single"] = Value::Object(single);
         ui::result(&cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64().map_or(String::new(), |t| format!("{t:.1}")), true);
         window = Some((began, recording.elapsed().as_secs_f64(), mine.iter().filter(|r| r.ok).filter_map(|r| r.output_sequence_length).sum()));
+        let (read, write) = sensors::request_spans(&mine, began);
+        spans.extend([("read_prompt", read), ("write_reply", write)]);
         records.extend(mine);
         drop(server);
 
@@ -421,6 +426,8 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
     })();
     let samples = recorder.finish();
     cell["memory"] = sensors::extremes(&samples);
+    cell["phases"] = sensors::phases(&samples, &spans);
+    sensors::save(&samples, &ctx.logs.join(format!("{tag}-sensors.jsonl")));
     if let Some((from, to, tokens)) = window {
         cell["efficiency"] = sensors::efficiency(&samples, (from, to), tokens, cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64());
     }

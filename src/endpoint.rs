@@ -289,9 +289,10 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
     let shown = &t.shown();
     let mut cell = json!({"digest": digest(&id), "identity": id, "evidence": {"verdict": VERDICT, "engine": t.engine, "engine_version": t.version}, "model": shown, "backend": t.engine});
     let label = format!("{shown}/{}", t.engine);
-    let recorder = sensors::record(Duration::from_secs(1));
+    let recorder = sensors::record(sensors::INTERVAL);
     let recording = Instant::now();
     let mut window: Option<(f64, f64, u64)> = None;
+    let mut spans: Vec<(&str, Vec<(f64, f64)>)> = Vec::new();
     let mut steps = vec!["size prompts", "speed"];
     if concurrency {
         steps.push("several users");
@@ -350,6 +351,8 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
                 mine.push(r);
             }
         }
+        let (read, write) = sensors::request_spans(&mine, began);
+        spans.extend([("read_prompt", read), ("write_reply", write)]);
         let mut single = Map::new();
         for &(inp, out) in &plan.tiers {
             let tier = format!("{inp}/{out}");
@@ -422,6 +425,9 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
     })();
     let samples = recorder.finish();
     cell["memory"] = sensors::extremes(&samples);
+    cell["phases"] = sensors::phases(&samples, &spans);
+    let safe: String = tag.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).take(60).collect();
+    sensors::save(&samples, &logs.join(format!("{safe}-sensors.jsonl")));
     if let Some((from, to, tokens)) = window {
         cell["efficiency"] = sensors::efficiency(&samples, (from, to), tokens, cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64());
     }
