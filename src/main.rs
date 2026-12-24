@@ -77,8 +77,14 @@ enum Cmd {
     Report { folder: PathBuf },
     /// Show the summary page of a finished run again, and rewrite its card.svg and table.md
     Summary { folder: PathBuf },
-    /// Compare two finished runs, before and after a change: what moved by more than the runs' own spread
-    Compare { before: PathBuf, after: PathBuf },
+    /// Compare two finished runs, before and after a change: what clearly changed
+    Compare {
+        before: PathBuf,
+        after: PathBuf,
+        /// Smallest change that is called one, in percent
+        #[arg(long, default_value_t = compare::FLOOR * 100.0)]
+        floor: f64,
+    },
     /// Two servers you started on this machine, for example one on the GPU and one on the NPU:
     /// each alone, each beside a memory load, and both at once
     Pair {
@@ -936,9 +942,9 @@ fn main() -> Result<()> {
             print!("\n{table}");
             println!("\n{}", out.join("pair.json").display());
         }
-        Cmd::Compare { before, after } => {
+        Cmd::Compare { before, after, floor } => {
             let read = |f: &PathBuf| -> Result<Value> { Ok(serde_json::from_str(&fs::read_to_string(f.join("result.json")).with_context(|| format!("no result.json in {}", f.display()))?)?) };
-            let lines = compare::lines(&read(&before)?, &read(&after)?);
+            let lines = compare::lines(&read(&before)?, &read(&after)?, floor / 100.0);
             if lines.is_empty() {
                 bail!("the two runs share no model on the same backend");
             }

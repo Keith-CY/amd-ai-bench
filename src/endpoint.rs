@@ -182,12 +182,15 @@ pub fn discover(url: &str, model: Option<&str>, name: Option<&str>) -> Result<Ta
             engine.push_str("-rocm");
         }
     }
+    // FastFlowLM 1.0.17 honours these two: without them it thinks before it answers and stops
+    // a reply where the model ends it, so replies are not of the asked length.
+    let keep = if engine.starts_with("fastflowlm") { vec!["ignore_eos", "chat_template_kwargs"] } else { Vec::new() };
     let engine = name.map_or(engine, |n| n.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).take(24).collect::<String>().to_lowercase());
     if engine.is_empty() {
         bail!("--endpoint-name needs letters or digits");
     }
     let generic = engine != "llama.cpp";
-    Ok(Target { port, profile: Profile { prefix, model: Some(model.clone()), generic }, engine, version, model })
+    Ok(Target { port, profile: Profile { prefix, model: Some(model.clone()), generic, keep }, engine, version, model })
 }
 
 /// `pairs` word-and-number pairs behind a first line no other request shares.

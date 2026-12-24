@@ -22,11 +22,13 @@ pub struct Profile {
     /// Model name to send. Servers that host several models need it.
     pub model: Option<String>,
     pub generic: bool,
+    /// llama.cpp fields a generic server is known to understand all the same; they are sent.
+    pub keep: Vec<&'static str>,
 }
 
 impl Default for Profile {
     fn default() -> Self {
-        Profile { prefix: "/v1".into(), model: None, generic: false }
+        Profile { prefix: "/v1".into(), model: None, generic: false, keep: Vec::new() }
     }
 }
 
@@ -51,8 +53,8 @@ pub fn adapt(p: &Profile, mut body: Value) -> Value {
     }
     if p.generic {
         if let Some(o) = body.as_object_mut() {
-            for k in LLAMA_ONLY {
-                o.remove(k);
+            for k in LLAMA_ONLY.iter().filter(|k| !p.keep.contains(k)) {
+                o.remove(*k);
             }
         }
     }
@@ -378,6 +380,15 @@ mod tests {
 
     fn ask(port: u16) -> Record {
         stream_chat(port, &chat_payload("hi", 5, None, false), Duration::from_secs(5), Instant::now())
+    }
+
+    #[test]
+    fn a_generic_server_gets_only_the_llama_fields_it_is_known_to_understand() {
+        let body = json!({"messages": [], "cache_prompt": false, "ignore_eos": true, "chat_template_kwargs": {"enable_thinking": false}, "id_slot": 0});
+        let plain = adapt(&Profile { generic: true, ..Profile::default() }, body.clone());
+        assert_eq!(plain.as_object().unwrap().keys().collect::<Vec<_>>(), ["messages"]);
+        let known = adapt(&Profile { generic: true, keep: vec!["ignore_eos", "chat_template_kwargs"], ..Profile::default() }, body);
+        assert_eq!(known.as_object().unwrap().keys().collect::<Vec<_>>(), ["chat_template_kwargs", "ignore_eos", "messages"]);
     }
 
     #[test]

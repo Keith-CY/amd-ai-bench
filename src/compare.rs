@@ -1,7 +1,9 @@
 //! Put two finished runs side by side: the same model on the same backend, before and after a
-//! change. A difference is only called one when the two runs' values do not overlap: with a
-//! few requests per size, the lowest and highest value of each run are the only measure of its
-//! own spread that the result holds.
+//! change. A difference is only called one when the two runs' values do not overlap and the
+//! medians differ by at least `FLOOR`. The lowest and highest value inside a run say how much
+//! its requests differ from each other, which is less than two runs differ: on a Ryzen AI Max
+//! 390, two runs of one NPU engine an hour apart were up to 7.5% apart on values whose own
+//! spread was under 1%.
 
 use serde_json::Value;
 
@@ -20,11 +22,15 @@ fn triple(s: &Value) -> Option<(f64, f64, f64)> {
     Some((s["median"].as_f64()?, s["min"].as_f64()?, s["max"].as_f64()?))
 }
 
-/// "better" or "worse" when the two ranges do not touch, "within spread" when they do.
-pub fn verdict(before: (f64, f64, f64), after: (f64, f64, f64), higher_is_better: bool) -> &'static str {
-    let apart = after.1 > before.2 || after.2 < before.1;
+/// The smallest change of a median that is called one, as a share of the earlier value.
+pub const FLOOR: f64 = 0.10;
+
+/// "better" or "worse" when the two ranges do not touch and the medians are at least `floor`
+/// apart, "no clear change" otherwise.
+pub fn verdict(before: (f64, f64, f64), after: (f64, f64, f64), higher_is_better: bool, floor: f64) -> &'static str {
+    let apart = (after.1 > before.2 || after.2 < before.1) && (after.0 / before.0 - 1.0).abs() >= floor;
     match (apart, (after.0 > before.0) == higher_is_better) {
-        (false, _) => "within spread",
+        (false, _) => "no clear change",
         (true, true) => "better",
         (true, false) => "worse",
     }
@@ -36,7 +42,7 @@ fn numeric(key: &str) -> (u64, u64) {
 }
 
 /// Every value both runs measured, in the order of the first run's cells.
-pub fn lines(before: &Value, after: &Value) -> Vec<Line> {
+pub fn lines(before: &Value, after: &Value, floor: f64) -> Vec<Line> {
     let mut out = Vec::new();
     let name = |c: &Value| format!("{}/{}", c["model"].as_str().unwrap_or("?"), c["backend"].as_str().unwrap_or("?"));
     let empty = Vec::new();
@@ -44,7 +50,7 @@ pub fn lines(before: &Value, after: &Value) -> Vec<Line> {
         let Some(a) = after["cells"].as_array().unwrap_or(&empty).iter().find(|a| name(a) == name(b)) else { continue };
         let mut add = |what: String, x: &Value, y: &Value, higher: bool| {
             if let (Some(p), Some(q)) = (triple(x), triple(y)) {
-                out.push(Line { cell: name(b), what, before: p, after: q, change: q.0 / p.0 - 1.0, verdict: verdict(p, q, higher) });
+                out.push(Line { cell: name(b), what, before: p, after: q, change: q.0 / p.0 - 1.0, verdict: verdict(p, q, higher, floor) });
             }
         };
         let mut tiers: Vec<&String> = b["single"].as_object().map(|m| m.keys().collect()).unwrap_or_default();
@@ -66,7 +72,7 @@ pub fn lines(before: &Value, after: &Value) -> Vec<Line> {
             // A level has one total, so there is no spread to compare it with: 3% stands in for it.
             if let (Some(p), Some(q)) = (b["concurrency"][l]["aggregate"]["output_token_throughput"].as_f64(), a["concurrency"][l]["aggregate"]["output_token_throughput"].as_f64()) {
                 let (x, y) = ((p, p * 0.97, p * 1.03), (q, q * 0.97, q * 1.03));
-                out.push(Line { cell: name(b), what: format!("{l} at once, total tokens/s"), before: x, after: y, change: q / p - 1.0, verdict: verdict(x, y, true) });
+                out.push(Line { cell: name(b), what: format!("{l} at once, total tokens/s"), before: x, after: y, change: q / p - 1.0, verdict: verdict(x, y, true, floor) });
             }
         }
     }
@@ -94,10 +100,13 @@ mod tests {
 
     #[test]
     fn a_difference_inside_the_spread_is_not_called_one() {
-        assert_eq!(verdict((44.5, 44.0, 45.0), (44.9, 44.6, 45.3), true), "within spread");
-        assert_eq!(verdict((44.5, 44.0, 45.0), (47.4, 47.0, 47.9), true), "better");
-        assert_eq!(verdict((1.82, 1.80, 1.85), (5.01, 4.9, 5.1), false), "worse");
-        assert_eq!(verdict((88.0, 86.9, 89.2), (0.4, 0.3, 0.5), false), "better");
+        assert_eq!(verdict((44.5, 44.0, 45.0), (44.9, 44.6, 45.3), true, FLOOR), "no clear change");
+        // Apart, but by less than two runs of the same thing differ.
+        assert_eq!(verdict((91.1, 90.7, 91.4), (86.6, 86.3, 86.8), false, FLOOR), "no clear change");
+        assert_eq!(verdict((91.1, 90.7, 91.4), (86.6, 86.3, 86.8), false, 0.03), "better");
+        assert_eq!(verdict((44.5, 44.0, 45.0), (50.4, 50.0, 50.9), true, FLOOR), "better");
+        assert_eq!(verdict((1.82, 1.80, 1.85), (5.01, 4.9, 5.1), false, FLOOR), "worse");
+        assert_eq!(verdict((88.0, 86.9, 89.2), (0.4, 0.3, 0.5), false, FLOOR), "better");
     }
 
     #[test]
@@ -107,10 +116,10 @@ mod tests {
             "single": {"2048/256": {"output_token_throughput_per_user": s(speed), "time_to_first_token": s(5.0)}, "512/128": {"output_token_throughput_per_user": s(speed), "time_to_first_token": s(1.5)}},
             "context": {"sizes": {"32768": {"cold": {"time_to_first_token": s(88.0)}, "cached": {"time_to_first_token": s(again)}}}},
             "concurrency": {"4": {"aggregate": {"output_token_throughput": 60.0}}}}, {"model": "other", "backend": "rocm", "single": {}}]});
-        let l = lines(&run(14.0, 87.0), &run(14.05, 0.4));
+        let l = lines(&run(14.0, 87.0), &run(14.05, 0.4), FLOOR);
         let what: Vec<&str> = l.iter().map(|x| x.what.as_str()).collect();
         assert_eq!(what, ["512/128 reply tokens/s", "512/128 first token s", "2048/256 reply tokens/s", "2048/256 first token s", "32768 in, first send: first token s", "32768 in, sent again: first token s", "4 at once, total tokens/s"]);
-        assert_eq!(l.iter().map(|x| x.verdict).collect::<Vec<_>>(), ["within spread", "within spread", "within spread", "within spread", "within spread", "better", "within spread"]);
+        assert_eq!(l.iter().map(|x| x.verdict).collect::<Vec<_>>(), ["no clear change", "no clear change", "no clear change", "no clear change", "no clear change", "better", "no clear change"]);
         assert!(table(&l).contains("| m/npu | 32768 in, sent again: first token s | 87.0 (86.1 to 87.9) | 0.40 (0.40 to 0.40) | -99.5% | better |"));
     }
 }
