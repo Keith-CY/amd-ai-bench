@@ -1,0 +1,227 @@
+[
+ {
+  "label": "npu alone",
+  "mode": "write",
+  "share": 0,
+  "achieved": 0.0,
+  "power_w": 67.5,
+  "gpu_busy": 0.0,
+  "cpu_mhz": 3877.0,
+  "gpu_mhz": 600.0,
+  "cpu_temp_c": 75.0,
+  "gpu_temp_c": 37.4,
+  "npu_read": 378.3259178176085,
+  "npu_write": 13.814596676155594,
+  "n": 3,
+  "npu_write_all": [
+   13.81,
+   13.8,
+   14.14
+  ],
+  "npu_read_all": [
+   285.8,
+   378.3,
+   381.4
+  ]
+ },
+ {
+  "label": "gpu writes 25%",
+  "mode": "write",
+  "share": 0.25,
+  "achieved": 0.24,
+  "power_w": 81.9,
+  "gpu_busy": 22.3,
+  "cpu_mhz": 4105.2,
+  "gpu_mhz": 1075.1,
+  "cpu_temp_c": 77.2,
+  "gpu_temp_c": 44.1,
+  "npu_read": 371.3497384075029,
+  "npu_write": 13.565337165297224,
+  "n": 3,
+  "npu_write_all": [
+   13.22,
+   13.57,
+   13.73
+  ],
+  "npu_read_all": [
+   371.3,
+   379.4,
+   348.9
+  ]
+ },
+ {
+  "label": "gpu writes 50%",
+  "mode": "write",
+  "share": 0.5,
+  "achieved": 0.47,
+  "power_w": 93.2,
+  "gpu_busy": 44.0,
+  "cpu_mhz": 3998.3,
+  "gpu_mhz": 1537.4,
+  "cpu_temp_c": 80.0,
+  "gpu_temp_c": 50.5,
+  "npu_read": 327.39304046237515,
+  "npu_write": 12.811619683984535,
+  "n": 3,
+  "npu_write_all": [
+   12.72,
+   12.9,
+   12.81
+  ],
+  "npu_read_all": [
+   345.7,
+   305.7,
+   327.4
+  ]
+ },
+ {
+  "label": "gpu writes 75%",
+  "mode": "write",
+  "share": 0.75,
+  "achieved": 0.72,
+  "power_w": 110.9,
+  "gpu_busy": 68.7,
+  "cpu_mhz": 3982.3,
+  "gpu_mhz": 2097.4,
+  "cpu_temp_c": 84.0,
+  "gpu_temp_c": 58.2,
+  "npu_read": 315.2180687391952,
+  "npu_write": 11.479959643204742,
+  "n": 3,
+  "npu_write_all": [
+   12.0,
+   11.48,
+   11.36
+  ],
+  "npu_read_all": [
+   329.6,
+   315.2,
+   293.8
+  ]
+ },
+ {
+  "label": "gpu writes 100%",
+  "mode": "write",
+  "share": 1.0,
+  "achieved": 0.93,
+  "power_w": 120.8,
+  "gpu_busy": 93.1,
+  "cpu_mhz": 3429.8,
+  "gpu_mhz": 2635.6,
+  "cpu_temp_c": 84.2,
+  "gpu_temp_c": 65.7,
+  "npu_read": 231.8878277446257,
+  "npu_write": 10.283963035742024,
+  "n": 3,
+  "npu_write_all": [
+   10.57,
+   10.28,
+   10.0
+  ],
+  "npu_read_all": [
+   293.5,
+   231.9,
+   216.3
+  ]
+ },
+ {
+  "label": "npu alone again",
+  "mode": "write",
+  "share": 0,
+  "achieved": 0.0,
+  "power_w": 65.0,
+  "gpu_busy": 2.8,
+  "cpu_mhz": 3920.2,
+  "gpu_mhz": 664.9,
+  "cpu_temp_c": 87.2,
+  "gpu_temp_c": 51.5,
+  "npu_read": 270.19529655961645,
+  "npu_write": 13.409455988170606,
+  "n": 3,
+  "npu_write_all": [
+   13.47,
+   13.39,
+   13.41
+  ],
+  "npu_read_all": [
+   268.4,
+   278.1,
+   270.2
+  ]
+ },
+ {
+  "label": "gpu reads 50%",
+  "mode": "read",
+  "share": 0.5,
+  "achieved": 0.52,
+  "power_w": 95.7,
+  "gpu_busy": 46.2,
+  "cpu_mhz": 3735.2,
+  "gpu_mhz": 1459.9,
+  "cpu_temp_c": 86.6,
+  "gpu_temp_c": 58.9,
+  "npu_read": 232.39746496440372,
+  "npu_write": 11.616445621335743,
+  "n": 3,
+  "npu_write_all": [
+   11.52,
+   11.62,
+   11.71
+  ],
+  "npu_read_all": [
+   253.3,
+   232.4,
+   221.3
+  ]
+ },
+ {
+  "label": "gpu reads 100%",
+  "mode": "read",
+  "share": 1.0,
+  "achieved": 0.95,
+  "power_w": 120.3,
+  "gpu_busy": 94.8,
+  "cpu_mhz": 2292.8,
+  "gpu_mhz": 2461.1,
+  "cpu_temp_c": 79.4,
+  "gpu_temp_c": 72.1,
+  "npu_read": 175.40745430926958,
+  "npu_write": 8.878945979747082,
+  "n": 3,
+  "npu_write_all": [
+   8.8,
+   8.88,
+   9.08
+  ],
+  "npu_read_all": [
+   182.3,
+   173.5,
+   175.4
+  ]
+ },
+ {
+  "label": "npu alone third",
+  "mode": "write",
+  "share": 0,
+  "achieved": 0.0,
+  "power_w": 61.5,
+  "gpu_busy": 1.6,
+  "cpu_mhz": 3858.4,
+  "gpu_mhz": 633.8,
+  "cpu_temp_c": 89.1,
+  "gpu_temp_c": 52.3,
+  "npu_read": 228.0958714246992,
+  "npu_write": 12.364738756603847,
+  "n": 3,
+  "npu_write_all": [
+   12.75,
+   12.3,
+   12.36
+  ],
+  "npu_read_all": [
+   228.1,
+   204.0,
+   234.5
+  ]
+ }
+]

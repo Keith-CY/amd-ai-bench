@@ -1,0 +1,14 @@
+# The arena site copies site/ from this branch. Rebuild it when this branch changes.
+name: lab
+on:
+  push:
+    branches: [lab-data]
+permissions:
+  actions: write
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh workflow run arena.yml --repo "$GITHUB_REPOSITORY" --ref arena-data
+        env:
+          GH_TOKEN: ${{ github.token }}

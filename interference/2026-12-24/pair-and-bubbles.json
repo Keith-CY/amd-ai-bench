@@ -1,0 +1,290 @@
+[
+ {
+  "label": "bubble alone k=1",
+  "bubble": "mem",
+  "k": 1,
+  "bubble_gbps": 52.5,
+  "power_w": 21.5,
+  "gpu_busy": 0.0,
+  "cpu_mhz": 2045.0
+ },
+ {
+  "label": "bubble alone k=2",
+  "bubble": "mem",
+  "k": 2,
+  "bubble_gbps": 67.4,
+  "power_w": 33.2,
+  "gpu_busy": 0.0,
+  "cpu_mhz": 2232.9
+ },
+ {
+  "label": "bubble alone k=4",
+  "bubble": "mem",
+  "k": 4,
+  "bubble_gbps": 75.3,
+  "power_w": 31.3,
+  "gpu_busy": 0.0,
+  "cpu_mhz": 2370.2
+ },
+ {
+  "label": "bubble alone k=8",
+  "bubble": "mem",
+  "k": 8,
+  "bubble_gbps": 139.2,
+  "power_w": 39.1,
+  "gpu_busy": 0.0,
+  "cpu_mhz": 2570.1
+ },
+ {
+  "label": "gpu alone",
+  "bubble": null,
+  "k": 0,
+  "bubble_gbps": null,
+  "power_w": 104.4,
+  "gpu_busy": 88.9,
+  "cpu_mhz": 2067.8,
+  "gpu": {
+   "n": 3,
+   "read_tps": 1188.277348409504,
+   "write_tps": 44.843386584773974,
+   "in": 3899
+  }
+ },
+ {
+  "label": "gpu + mem k=1",
+  "bubble": "mem",
+  "k": 1,
+  "bubble_gbps": 30.3,
+  "power_w": 112.7,
+  "gpu_busy": 90.8,
+  "cpu_mhz": 2132.7,
+  "gpu": {
+   "n": 3,
+   "read_tps": 1148.5066909243992,
+   "write_tps": 41.75725961060556,
+   "in": 3899
+  }
+ },
+ {
+  "label": "gpu + mem k=2",
+  "bubble": "mem",
+  "k": 2,
+  "bubble_gbps": 43.5,
+  "power_w": 118.9,
+  "gpu_busy": 90.2,
+  "cpu_mhz": 2307.4,
+  "gpu": {
+   "n": 3,
+   "read_tps": 1099.7903190995632,
+   "write_tps": 39.07968143557536,
+   "in": 3899
+  }
+ },
+ {
+  "label": "gpu + mem k=4",
+  "bubble": "mem",
+  "k": 4,
+  "bubble_gbps": 50.0,
+  "power_w": 114.3,
+  "gpu_busy": 89.7,
+  "cpu_mhz": 2347.7,
+  "gpu": {
+   "n": 3,
+   "read_tps": 1075.8912034844025,
+   "write_tps": 37.62699154109384,
+   "in": 3899
+  }
+ },
+ {
+  "label": "gpu + mem k=8",
+  "bubble": "mem",
+  "k": 8,
+  "bubble_gbps": 76.0,
+  "power_w": 115.1,
+  "gpu_busy": 88.9,
+  "cpu_mhz": 2628.3,
+  "gpu": {
+   "n": 3,
+   "read_tps": 1014.0658559884322,
+   "write_tps": 38.36554294974759,
+   "in": 3899
+  }
+ },
+ {
+  "label": "gpu + cpu k=8",
+  "bubble": "cpu",
+  "k": 8,
+  "bubble_gbps": null,
+  "power_w": 119.8,
+  "gpu_busy": 89.2,
+  "cpu_mhz": 2451.3,
+  "gpu": {
+   "n": 3,
+   "read_tps": 1101.9754943688586,
+   "write_tps": 45.09026233764738,
+   "in": 3899
+  }
+ },
+ {
+  "label": "gpu alone again",
+  "bubble": null,
+  "k": 0,
+  "bubble_gbps": null,
+  "power_w": 112.9,
+  "gpu_busy": 93.5,
+  "cpu_mhz": 2038.6,
+  "gpu": {
+   "n": 3,
+   "read_tps": 1179.2011094229856,
+   "write_tps": 44.429745239244426,
+   "in": 3899
+  }
+ },
+ {
+  "label": "npu alone",
+  "bubble": null,
+  "k": 0,
+  "bubble_gbps": null,
+  "power_w": 62.4,
+  "gpu_busy": 5.6,
+  "cpu_mhz": 3722.1,
+  "npu": {
+   "n": 2,
+   "read_tps": 250.3908873312764,
+   "write_tps": 12.896111454822416,
+   "in": 1012
+  }
+ },
+ {
+  "label": "npu + mem k=1",
+  "bubble": "mem",
+  "k": 1,
+  "bubble_gbps": 44.2,
+  "power_w": 69.8,
+  "gpu_busy": 0.0,
+  "cpu_mhz": 4071.6,
+  "npu": {
+   "n": 2,
+   "read_tps": 235.9710793332727,
+   "write_tps": 12.042335026551001,
+   "in": 1012
+  }
+ },
+ {
+  "label": "npu + mem k=2",
+  "bubble": "mem",
+  "k": 2,
+  "bubble_gbps": 63.6,
+  "power_w": 74.1,
+  "gpu_busy": 0.0,
+  "cpu_mhz": 3982.0,
+  "npu": {
+   "n": 2,
+   "read_tps": 217.31204506110294,
+   "write_tps": 11.353613008321453,
+   "in": 1012
+  }
+ },
+ {
+  "label": "npu + mem k=4",
+  "bubble": "mem",
+  "k": 4,
+  "bubble_gbps": 78.7,
+  "power_w": 73.9,
+  "gpu_busy": 0.0,
+  "cpu_mhz": 4173.0,
+  "npu": {
+   "n": 2,
+   "read_tps": 193.99867089782353,
+   "write_tps": 10.919276402477697,
+   "in": 1012
+  }
+ },
+ {
+  "label": "npu + mem k=8",
+  "bubble": "mem",
+  "k": 8,
+  "bubble_gbps": 127.7,
+  "power_w": 75.0,
+  "gpu_busy": 0.0,
+  "cpu_mhz": 4182.1,
+  "npu": {
+   "n": 2,
+   "read_tps": 146.64409790426078,
+   "write_tps": 7.985221407504575,
+   "in": 1012
+  }
+ },
+ {
+  "label": "npu + cpu k=8",
+  "bubble": "cpu",
+  "k": 8,
+  "bubble_gbps": null,
+  "power_w": 82.5,
+  "gpu_busy": 0.0,
+  "cpu_mhz": 3717.4,
+  "npu": {
+   "n": 2,
+   "read_tps": 191.63304752788133,
+   "write_tps": 11.989337511604829,
+   "in": 1012
+  }
+ },
+ {
+  "label": "npu alone again",
+  "bubble": null,
+  "k": 0,
+  "bubble_gbps": null,
+  "power_w": 62.3,
+  "gpu_busy": 0.0,
+  "cpu_mhz": 3690.6,
+  "npu": {
+   "n": 2,
+   "read_tps": 253.5077174579271,
+   "write_tps": 12.890139621064806,
+   "in": 1012
+  }
+ },
+ {
+  "label": "gpu + npu together",
+  "bubble": null,
+  "k": 0,
+  "bubble_gbps": null,
+  "power_w": 120.3,
+  "gpu_busy": 91.0,
+  "cpu_mhz": 3118.5,
+  "npu": {
+   "n": 2,
+   "read_tps": 191.49603879942867,
+   "write_tps": 9.340358478511032,
+   "in": 1012
+  },
+  "gpu": {
+   "n": 3,
+   "read_tps": 1072.978385465496,
+   "write_tps": 41.97955776650652,
+   "in": 3899
+  }
+ },
+ {
+  "label": "gpu + npu together 2",
+  "bubble": null,
+  "k": 0,
+  "bubble_gbps": null,
+  "power_w": 120.0,
+  "gpu_busy": 94.5,
+  "cpu_mhz": 2989.6,
+  "npu": {
+   "n": 2,
+   "read_tps": 175.45639234537433,
+   "write_tps": 9.144567764958468,
+   "in": 1011
+  },
+  "gpu": {
+   "n": 3,
+   "read_tps": 1078.7148179305568,
+   "write_tps": 42.10384050426783,
+   "in": 3899
+  }
+ }
+]
