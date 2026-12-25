@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 
 /// One copy moves this much; far beyond the last-level cache, so every pass goes to memory.
 const BLOCK: usize = 256 << 20;
-pub const REQUEST: (u64, u64) = (2048, 128);
+/// Tokens in each request's prompt unless the caller asks for another size, and tokens in each reply.
+pub const INPUT: u64 = 2048;
+const OUTPUT: u64 = 128;
 
 /// Threads copying memory until dropped. `gb_per_s` is the traffic since the last call, read plus write.
 pub struct MemoryLoad {
@@ -82,12 +84,12 @@ fn speeds(rows: &[Record]) -> Value {
 }
 
 /// `reps` requests on every side at the same time, each side one request after another.
-fn together(sides: &[&Side], reps: u32, salt: u64, origin: Instant) -> Vec<Vec<Record>> {
+fn together(sides: &[&Side], input: u64, reps: u32, salt: u64, origin: Instant) -> Vec<Vec<Record>> {
     std::thread::scope(|s| {
         let handles: Vec<_> = sides.iter().enumerate().map(|(n, side)| {
             s.spawn(move || (0..reps).map(|k| {
-                let prompt = endpoint::text(side.sizing.pairs_for(REQUEST.0), salt + n as u64 * 1000 + k as u64);
-                endpoint::judge(endpoint::ask(side.target, &prompt, REQUEST.1, origin), REQUEST.0, REQUEST.1)
+                let prompt = endpoint::text(side.sizing.pairs_for(input), salt + n as u64 * 1000 + k as u64);
+                endpoint::judge(endpoint::ask(side.target, &prompt, OUTPUT, origin), input, OUTPUT)
             }).collect::<Vec<Record>>())
         }).collect();
         handles.into_iter().map(|h| h.join().expect("request thread")).collect()
@@ -96,7 +98,7 @@ fn together(sides: &[&Side], reps: u32, salt: u64, origin: Instant) -> Vec<Vec<R
 
 /// Both sides at once. Each keeps sending until both have finished `reps` requests, so the
 /// slower side's requests overlap the other for their whole length.
-fn both(sides: &[Side; 2], reps: u32, salt: u64, origin: Instant) -> Vec<Vec<Record>> {
+fn both(sides: &[Side; 2], input: u64, reps: u32, salt: u64, origin: Instant) -> Vec<Vec<Record>> {
     let done = [AtomicU64::new(0), AtomicU64::new(0)];
     std::thread::scope(|s| {
         let handles: Vec<_> = sides.iter().enumerate().map(|(n, side)| {
@@ -104,8 +106,8 @@ fn both(sides: &[Side; 2], reps: u32, salt: u64, origin: Instant) -> Vec<Vec<Rec
             s.spawn(move || {
                 let mut rows = Vec::new();
                 while (done[0].load(Relaxed).min(done[1].load(Relaxed)) < reps as u64) && rows.len() < reps as usize * 40 {
-                    let prompt = endpoint::text(side.sizing.pairs_for(REQUEST.0), salt + n as u64 * 100_000 + rows.len() as u64);
-                    rows.push(endpoint::judge(endpoint::ask(side.target, &prompt, REQUEST.1, origin), REQUEST.0, REQUEST.1));
+                    let prompt = endpoint::text(side.sizing.pairs_for(input), salt + n as u64 * 100_000 + rows.len() as u64);
+                    rows.push(endpoint::judge(endpoint::ask(side.target, &prompt, OUTPUT, origin), input, OUTPUT));
                     done[n].fetch_add(1, Relaxed);
                 }
                 rows
@@ -121,7 +123,7 @@ fn kept(point: &Value, alone: &Value, key: &str) -> Option<f64> {
 }
 
 /// Measure the two servers alone, beside each memory load, and together.
-pub fn run(a: &Target, b: &Target, names: (&str, &str), loads: &[u32], reps: u32) -> Result<Value> {
+pub fn run(a: &Target, b: &Target, names: (&str, &str), loads: &[u32], input: u64, reps: u32) -> Result<Value> {
     if a.port == b.port {
         bail!("the two addresses are the same server");
     }
@@ -143,7 +145,7 @@ pub fn run(a: &Target, b: &Target, names: (&str, &str), loads: &[u32], reps: u32
         free.insert(k.to_string(), json!((rate * 10.0).round() / 10.0));
     }
     for side in &sides {
-        for r in together(&[side], 1, salt, origin) {
+        for r in together(&[side], input, 1, salt, origin) {
             drop(r); // warm-up, never recorded
         }
         salt += 10_000;
@@ -158,7 +160,7 @@ pub fn run(a: &Target, b: &Target, names: (&str, &str), loads: &[u32], reps: u32
                 l.gb_per_s();
             }
             let from = origin.elapsed().as_secs_f64();
-            let rows = together(&[side], reps, salt, origin).remove(0);
+            let rows = together(&[side], input, reps, salt, origin).remove(0);
             salt += 10_000;
             let rate = load.as_mut().map(|l| l.gb_per_s());
             drop(load);
@@ -180,7 +182,7 @@ pub fn run(a: &Target, b: &Target, names: (&str, &str), loads: &[u32], reps: u32
         out.insert(side.name.clone(), Value::Object(mine));
     }
     let from = origin.elapsed().as_secs_f64();
-    let rows = both(&sides, reps, salt, origin);
+    let rows = both(&sides, input, reps, salt, origin);
     spans.push(("together".into(), vec![(from, origin.elapsed().as_secs_f64())]));
     let mut pair = Map::new();
     for (side, mine) in sides.iter().zip(&rows) {
@@ -201,7 +203,7 @@ pub fn run(a: &Target, b: &Target, names: (&str, &str), loads: &[u32], reps: u32
     let samples = recorder.finish();
     let named: Vec<(&str, Vec<(f64, f64)>)> = spans.iter().map(|(n, s)| (n.as_str(), s.clone())).collect();
     Ok(json!({
-        "request": {"input_tokens": REQUEST.0, "output_tokens": REQUEST.1, "requests_per_point": reps},
+        "request": {"input_tokens": input, "output_tokens": OUTPUT, "requests_per_point": reps},
         "engines": {names.0: {"engine": a.engine, "version": a.version, "model": a.shown()}, names.1: {"engine": b.engine, "version": b.version, "model": b.shown()}},
         "memory_load_alone_gb_per_s": free,
         "points": out,

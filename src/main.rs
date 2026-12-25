@@ -101,6 +101,9 @@ enum Cmd {
         /// Sizes of the memory load, in threads, comma separated; 0 for none
         #[arg(long, value_delimiter = ',', default_value = "1,2,4")]
         memory_load: Vec<u32>,
+        /// Tokens in each request's prompt
+        #[arg(long, default_value_t = pair::INPUT)]
+        input: u64,
         /// Requests per point
         #[arg(long, default_value_t = 3)]
         reps: u32,
@@ -922,7 +925,7 @@ fn main() -> Result<()> {
             fs::write(folder.join("report.html"), report::render(&doc))?;
             println!("{}", folder.join("report.html").display());
         }
-        Cmd::Pair { first, second, names, models, memory_load, reps, lock, out } => {
+        Cmd::Pair { first, second, names, models, memory_load, input, reps, lock, out } => {
             if names.len() != 2 || names[0] == names[1] {
                 bail!("--names takes two different names");
             }
@@ -933,7 +936,7 @@ fn main() -> Result<()> {
             let _locks = engine::exclusive(&lock)?;
             println!("{}: {} on {}\n{}: {} on {}", names[0], a.shown(), a.engine, names[1], b.shown(), b.engine);
             let loads: Vec<u32> = memory_load.into_iter().filter(|&k| k > 0).collect();
-            let mut doc = pair::run(&a, &b, (&names[0], &names[1]), &loads, reps)?;
+            let mut doc = pair::run(&a, &b, (&names[0], &names[1]), &loads, input, reps)?;
             doc["tool"] = json!({"name": env!("CARGO_PKG_NAME"), "version": env!("CARGO_PKG_VERSION")});
             doc["started_utc"] = json!(utc_now());
             fs::write(out.join("pair.json"), serde_json::to_string_pretty(&doc)?)?;
