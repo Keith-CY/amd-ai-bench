@@ -231,6 +231,13 @@ fn ask_follow_up(t: &Target, prompt: &str, reply: &str, max_tokens: u64, origin:
     client::stream_text_at(&client::chat_url(t.port, &t.profile), &body, Duration::from_secs(3600), origin).0
 }
 
+/// A request whose shared start is the system message and whose own part is the user message.
+fn ask_after_system(t: &Target, system: &str, prompt: &str, max_tokens: u64, origin: Instant) -> Record {
+    let mut body = payload(t, prompt, max_tokens, true);
+    body["messages"] = json!([{"role": "system", "content": system}, {"role": "user", "content": prompt}]);
+    client::stream_text_at(&client::chat_url(t.port, &t.profile), &body, Duration::from_secs(3600), origin).0
+}
+
 /// Input tokens as a straight line in the number of pairs, from two small probes.
 #[derive(Clone, Copy, Debug)]
 pub struct Sizing {
@@ -416,18 +423,29 @@ fn judge_shape(mut r: Record, output: u64) -> Record {
 
 /// Total speed with several requests at once depends on what the requests look like: reading a
 /// prompt cannot be shared between requests the way writing replies can. The concurrency scan
-/// sends a new long prompt every time; this sends two more shapes at the same levels: a short
-/// prompt, and a long one whose start is the same every time and may be kept by the server.
+/// sends a new long prompt every time; this sends three more shapes at the same levels: a short
+/// prompt, a long one whose start is the same every time and may be kept by the server, and the
+/// same long one with the shared start as the system message. A model with state-space layers can
+/// only go on from a state the server saved; llama-server saves one where each user message
+/// starts, so only the last shape lets it go on right after the shared start.
 fn shapes(t: &Target, sizing: &Sizing, plan: &Plan, label: &str, tag: &str, records: &mut Vec<Record>) -> Value {
     let (long, out) = CONCURRENCY_REQUEST;
     let start = text(sizing.pairs_for(long.saturating_sub(SHAPE_SHORT)), 7);
     let tail = ((SHAPE_SHORT as f64 / sizing.per_pair).round() as u64).max(1);
     let mut done = Map::new();
-    crate::ui::parts(plan.levels.len() * 2);
-    for name in ["short", "shared"] {
-        let prompt = |salt: u64| if name == "short" { text(sizing.pairs_for(SHAPE_SHORT), salt) } else { format!("{start}\n\n{}", text(tail, salt)) };
-        let send = |salt: u64, origin: Instant| judge_shape(if name == "short" { ask(t, &prompt(salt), out, origin) } else { ask_again(t, &prompt(salt), out, origin).0 }, out);
-        if name == "shared" {
+    crate::ui::parts(plan.levels.len() * 3);
+    for name in ["short", "shared", "system"] {
+        let prompt = |salt: u64| match name {
+            "short" => text(sizing.pairs_for(SHAPE_SHORT), salt),
+            "shared" => format!("{start}\n\n{}", text(tail, salt)),
+            _ => text(tail, salt),
+        };
+        let send = |salt: u64, origin: Instant| judge_shape(match name {
+            "short" => ask(t, &prompt(salt), out, origin),
+            "shared" => ask_again(t, &prompt(salt), out, origin).0,
+            _ => ask_after_system(t, &start, &prompt(salt), out, origin),
+        }, out);
+        if name != "short" {
             send(5, Instant::now()); // so that the shared start has been read once; never recorded
         }
         let (mut levels, mut seen) = (Map::new(), Vec::new());
@@ -436,7 +454,7 @@ fn shapes(t: &Target, sizing: &Sizing, plan: &Plan, label: &str, tag: &str, reco
             crate::ui::sub(&row, "");
             crate::ui::users(level as usize);
             crate::ui::timed(plan.level_duration + plan.level_warmup);
-            let base = if name == "short" { 2_000_000 } else { 3_000_000 } + level as u64 * 100_000;
+            let base = match name { "short" => 2_000_000, "shared" => 3_000_000, _ => 4_000_000 } + level as u64 * 100_000;
             let rows = load::closed_loop(|i, origin| send(base + i as u64, origin), level, plan.level_duration, plan.level_warmup);
             let refs: Vec<&Record> = rows.iter().collect();
             let agg = metrics::aggregate(&refs);
@@ -777,8 +795,10 @@ mod tests {
         let cell = measure(&t, &plan, "Radeon Test", true, false, Some(2048), true, Path::new("/nonexistent"), &mut records);
         // Two more request shapes at the same levels; the stand-in reports nothing kept.
         let by = &cell["concurrency_shapes"]["shapes"];
-        assert!(by["short"]["levels"]["2"]["aggregate"]["request_count"].as_u64().unwrap() > 0 && by["shared"]["levels"]["2"]["aggregate"]["request_count"].as_u64().unwrap() > 0);
+        assert!(["short", "shared", "system"].iter().all(|s| by[s]["levels"]["2"]["aggregate"]["request_count"].as_u64().unwrap() > 0), "{by}");
         assert!(by["short"]["input_tokens"].as_f64().unwrap() < 200.0 && by["shared"]["input_tokens"].as_f64().unwrap() > 1800.0, "{by}");
+        // The stand-in counts the first message only: for the last shape that is the shared start.
+        assert!(by["system"]["input_tokens"].as_f64().unwrap() > 1700.0, "{by}");
         assert!(by["shared"]["levels"]["2"]["kept_tokens_per_request"].is_null());
         // The stand-in reads every prompt in the same time, so a second send is not seen as reused.
         let long = &cell["context"];

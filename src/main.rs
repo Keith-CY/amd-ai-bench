@@ -198,7 +198,8 @@ struct RunArgs {
     /// sweep (the engine's benchmark at several thread counts and batch sizes, and on the CPU alone),
     /// image (image generation with stable-diffusion.cpp, see --image-only);
     /// shapes (with --endpoint: the concurrency levels again with a short prompt, and with a long
-    /// prompt whose start is the same every time, next to the usual new long prompt)
+    /// prompt whose start is the same every time, in the user message and as the system message,
+    /// next to the usual new long prompt)
     #[arg(long, value_delimiter = ',')]
     tests: Vec<String>,
     /// Embedding model ids for `--tests embed`, comma separated. Default: every embedding model

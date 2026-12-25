@@ -189,7 +189,11 @@ pub fn extras(doc: &Value) -> Vec<(u8, String)> {
         if let Some((n, short, shared)) = top.and_then(|n| Some((n, total(&by["short"]["levels"][n.to_string()])?, total(&by["shared"]["levels"][n.to_string()])?))) {
             let long = total(&c["concurrency"][n.to_string()]).map_or(String::new(), |l| format!(", {l:.0} with a new long prompt each time"));
             let kept = by["shared"]["levels"][n.to_string()]["kept_tokens_per_request"].as_f64().zip(by["shared"]["input_tokens"].as_f64()).map_or(String::new(), |(k, i)| format!(" ({k:.0} of {i:.0} tokens kept)"));
-            out.push((1, format!("{n} at once write {short:.0} tokens/s in total with short prompts{long}, {shared:.0} when the long prompts share their start{kept}{on}")));
+            let system = total(&by["system"]["levels"][n.to_string()]).map_or(String::new(), |s| {
+                let kept = by["system"]["levels"][n.to_string()]["kept_tokens_per_request"].as_f64().map_or(String::new(), |k| format!(" ({k:.0} kept)"));
+                format!(", {s:.0} with that start as the system message{kept}")
+            });
+            out.push((1, format!("{n} at once write {short:.0} tokens/s in total with short prompts{long}, {shared:.0} when the long prompts share their start{kept}{system}{on}")));
         }
         if let Some(t) = c["conversation"]["turns"].as_array().filter(|t| t.len() > 1) {
             if let Some((a, b)) = t[0]["time_to_first_token"]["median"].as_f64().zip(t[t.len() - 1]["time_to_first_token"]["median"].as_f64()) {
@@ -679,6 +683,9 @@ mod tests {
         let shaped = json!({"cells": [{"model": "m", "backend": "vulkan", "status": "complete", "concurrency": {"8": {"aggregate": {"output_token_throughput": 80.0}}},
             "concurrency_shapes": {"shapes": {"short": {"input_tokens": 60.0, "levels": {"1": level(40.0), "8": level(200.0)}}, "shared": {"input_tokens": 2050.0, "levels": {"1": level(38.0), "8": level(130.0)}}}}}]});
         assert!(extras(&shaped).iter().any(|l| l.1 == "8 at once write 200 tokens/s in total with short prompts, 80 with a new long prompt each time, 130 when the long prompts share their start (900 of 2050 tokens kept)"), "{:?}", extras(&shaped));
+        let mut with_system = shaped.clone();
+        with_system["cells"][0]["concurrency_shapes"]["shapes"]["system"] = json!({"input_tokens": 2060.0, "levels": {"1": level(39.0), "8": level(150.0)}});
+        assert!(extras(&with_system).iter().any(|l| l.1.ends_with("130 when the long prompts share their start (900 of 2050 tokens kept), 150 with that start as the system message (900 kept)")), "{:?}", extras(&with_system));
         let serial = json!({"cells": [cell("m", "ollama", 44.0, 100.0, &[(1, 33.6), (4, 21.0)])]});
         assert!(findings(&rows(&serial)).iter().any(|l| l.1.contains("a second user at once adds nothing on ollama")));
     }
