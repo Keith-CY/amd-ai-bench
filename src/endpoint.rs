@@ -393,16 +393,82 @@ pub fn digest(id: &Value) -> String {
     Sha256::digest(serde_json::to_vec(id).expect("identity serializes")).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
+/// Tokens in the short request, and in the part of a shared-start request that is new each time.
+const SHAPE_SHORT: u64 = 64;
+
+/// For the shape test only the reply has to be the asked length: the prompt's size is reported
+/// as it was counted, and a prompt partly served from what the server kept is the point.
+fn judge_shape(mut r: Record, output: u64) -> Record {
+    if !r.ok {
+        return r;
+    }
+    let problem = match (r.input_sequence_length, r.output_sequence_length) {
+        (None, _) | (_, None) => Some("no_token_counts"),
+        (_, Some(o)) if o != output || r.finish_reason.as_deref() != Some("length") => Some("truncated"),
+        _ => None,
+    };
+    if let Some(p) = problem {
+        r.ok = false;
+        r.failure = Some(p.into());
+    }
+    r
+}
+
+/// Total speed with several requests at once depends on what the requests look like: reading a
+/// prompt cannot be shared between requests the way writing replies can. The concurrency scan
+/// sends a new long prompt every time; this sends two more shapes at the same levels: a short
+/// prompt, and a long one whose start is the same every time and may be kept by the server.
+fn shapes(t: &Target, sizing: &Sizing, plan: &Plan, label: &str, tag: &str, records: &mut Vec<Record>) -> Value {
+    let (long, out) = CONCURRENCY_REQUEST;
+    let start = text(sizing.pairs_for(long.saturating_sub(SHAPE_SHORT)), 7);
+    let tail = ((SHAPE_SHORT as f64 / sizing.per_pair).round() as u64).max(1);
+    let mut done = Map::new();
+    crate::ui::parts(plan.levels.len() * 2);
+    for name in ["short", "shared"] {
+        let prompt = |salt: u64| if name == "short" { text(sizing.pairs_for(SHAPE_SHORT), salt) } else { format!("{start}\n\n{}", text(tail, salt)) };
+        let send = |salt: u64, origin: Instant| judge_shape(if name == "short" { ask(t, &prompt(salt), out, origin) } else { ask_again(t, &prompt(salt), out, origin).0 }, out);
+        if name == "shared" {
+            send(5, Instant::now()); // so that the shared start has been read once; never recorded
+        }
+        let (mut levels, mut seen) = (Map::new(), Vec::new());
+        for &level in &plan.levels {
+            let row = format!("{name} {level}");
+            crate::ui::sub(&row, "");
+            crate::ui::users(level as usize);
+            crate::ui::timed(plan.level_duration + plan.level_warmup);
+            let base = if name == "short" { 2_000_000 } else { 3_000_000 } + level as u64 * 100_000;
+            let rows = load::closed_loop(|i, origin| send(base + i as u64, origin), level, plan.level_duration, plan.level_warmup);
+            let refs: Vec<&Record> = rows.iter().collect();
+            let agg = metrics::aggregate(&refs);
+            let ok = || rows.iter().filter(|r| r.ok && !r.warmup);
+            let kept = metrics::summary(ok().map(|r| r.server_cache_n.map(|n| n as f64))).median;
+            seen.extend(ok().filter_map(|r| r.input_sequence_length.map(|n| n as f64)));
+            let total = agg.output_token_throughput.unwrap_or(0.0);
+            crate::say!("  {tag} {name} prompt, {level} client(s): {total:.1} tokens/s in total{}", kept.map_or(String::new(), |k| format!(", {k:.0} tokens kept per request")));
+            crate::ui::sub(&row, &format!("{total:.1}"));
+            levels.insert(level.to_string(), json!({"aggregate": agg, "kept_tokens_per_request": kept}));
+            records.extend(rows.into_iter().map(|mut r| {
+                r.tier = Some(format!("shape-{name}/{out}"));
+                r.cell = Some(label.to_string());
+                r
+            }));
+        }
+        done.insert(name.into(), json!({"input_tokens": metrics::summary(seen.into_iter().map(Some)).median, "levels": levels}));
+    }
+    crate::ui::users(1);
+    json!({"status": "complete", "output_tokens": out, "long_input_tokens": long, "shapes": done})
+}
+
 /// Measure the model the server is hosting. Returns the cell; request records go to `records`.
 /// `long` turns the long-input test on and is the largest input it may try.
 #[allow(clippy::too_many_arguments)]
-pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quality: bool, long: Option<u64>, logs: &Path, records: &mut Vec<Record>) -> Value {
-    measure_as(t, plan, gpu, concurrency, with_quality, long, logs, records, (1, 1))
+pub fn measure(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quality: bool, long: Option<u64>, by_shape: bool, logs: &Path, records: &mut Vec<Record>) -> Value {
+    measure_as(t, plan, gpu, concurrency, with_quality, long, by_shape, logs, records, (1, 1))
 }
 
 /// `measure`, as cell `place.0` of `place.1` in a run that has other cells too.
 #[allow(clippy::too_many_arguments)]
-pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quality: bool, long: Option<u64>, logs: &Path, records: &mut Vec<Record>, place: (usize, usize)) -> Value {
+pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_quality: bool, long: Option<u64>, by_shape: bool, logs: &Path, records: &mut Vec<Record>, place: (usize, usize)) -> Value {
     let tag = format!("{}-{}", t.shown(), t.engine);
     let id = identity(t, gpu);
     // Ollama adds `:latest` when no tag is given; the same model is listed under one name.
@@ -528,6 +594,12 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
         if concurrency {
             crate::ui::users(1);
             crate::ui::result(&format!("{best:.1}"), true);
+        }
+        if by_shape {
+            crate::ui::step("request shapes");
+            let v = shapes(t, &sizing, plan, &label, &tag, records);
+            crate::ui::result(&crate::screens::brief("shapes", &v), true);
+            cell["concurrency_shapes"] = v;
         }
         if let Some(cap) = long {
             crate::ui::step("long input");
@@ -702,7 +774,12 @@ mod tests {
         assert_eq!(Target { model: "owner/repo:Q4".into(), ..t.clone() }.shown(), "owner/repo:Q4");
         let plan = Plan { tiers: vec![(512, 16), (2048, 32)], reps: 3, levels: vec![2], level_duration: Duration::from_millis(300), level_warmup: Duration::from_millis(50) };
         let mut records = Vec::new();
-        let cell = measure(&t, &plan, "Radeon Test", true, false, Some(2048), Path::new("/nonexistent"), &mut records);
+        let cell = measure(&t, &plan, "Radeon Test", true, false, Some(2048), true, Path::new("/nonexistent"), &mut records);
+        // Two more request shapes at the same levels; the stand-in reports nothing kept.
+        let by = &cell["concurrency_shapes"]["shapes"];
+        assert!(by["short"]["levels"]["2"]["aggregate"]["request_count"].as_u64().unwrap() > 0 && by["shared"]["levels"]["2"]["aggregate"]["request_count"].as_u64().unwrap() > 0);
+        assert!(by["short"]["input_tokens"].as_f64().unwrap() < 200.0 && by["shared"]["input_tokens"].as_f64().unwrap() > 1800.0, "{by}");
+        assert!(by["shared"]["levels"]["2"]["kept_tokens_per_request"].is_null());
         // The stand-in reads every prompt in the same time, so a second send is not seen as reused.
         let long = &cell["context"];
         assert_eq!((long["status"].as_str(), long["second_send_reuses_the_first"].as_bool()), (Some("complete"), Some(false)));

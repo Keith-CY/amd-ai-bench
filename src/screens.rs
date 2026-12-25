@@ -143,6 +143,7 @@ pub fn brief(name: &str, v: &Value) -> String {
         "sustained" => v["retention"].as_f64().map(|r| format!("{:.0}% kept", r * 100.0)),
         "context" => largest(v).and_then(|(k, e)| Some(format!("{}k {:.1}s", k / 1024, e["cold"]["time_to_first_token"]["median"].as_f64()?))),
         "conversation" => v["turns"].as_array().and_then(|t| t.last()).and_then(|t| Some(format!("{:.2} s", t["time_to_first_token"]["median"].as_f64()?))),
+        "shapes" => v["shapes"]["short"]["levels"].as_object().and_then(|m| m.values().filter_map(|l| l["aggregate"]["output_token_throughput"].as_f64()).reduce(f64::max)).map(|t| format!("{t:.1} short")),
         "replay" => v["scenarios"][0]["requests_per_minute"].as_f64().map(|r| format!("{r:.1}/min")),
         "llamabench" => v["results"]["tg128"]["tokens_per_second"].as_f64().map(|t| format!("{t:.1}")),
         "sweep" => v["fastest_generation"]["generate_tokens_per_second"].as_f64().map(|t| format!("{t:.1} best")),
@@ -180,6 +181,15 @@ pub fn extras(doc: &Value) -> Vec<(u8, String)> {
             } else {
                 out.push((0, format!("an input of {k}k tokens waits {cold:.1} s for the first word, {warm:.2} s once it is cached{on}")));
             }
+        }
+        // The highest level every shape reached: what the requests look like decides the total.
+        let by = &c["concurrency_shapes"]["shapes"];
+        let top = by["short"]["levels"].as_object().and_then(|m| m.keys().filter_map(|k| k.parse::<u64>().ok()).max());
+        let total = |v: &Value| v["aggregate"]["output_token_throughput"].as_f64();
+        if let Some((n, short, shared)) = top.and_then(|n| Some((n, total(&by["short"]["levels"][n.to_string()])?, total(&by["shared"]["levels"][n.to_string()])?))) {
+            let long = total(&c["concurrency"][n.to_string()]).map_or(String::new(), |l| format!(", {l:.0} with a new long prompt each time"));
+            let kept = by["shared"]["levels"][n.to_string()]["kept_tokens_per_request"].as_f64().zip(by["shared"]["input_tokens"].as_f64()).map_or(String::new(), |(k, i)| format!(" ({k:.0} of {i:.0} tokens kept)"));
+            out.push((1, format!("{n} at once write {short:.0} tokens/s in total with short prompts{long}, {shared:.0} when the long prompts share their start{kept}{on}")));
         }
         if let Some(t) = c["conversation"]["turns"].as_array().filter(|t| t.len() > 1) {
             if let Some((a, b)) = t[0]["time_to_first_token"]["median"].as_f64().zip(t[t.len() - 1]["time_to_first_token"]["median"].as_f64()) {
@@ -665,6 +675,10 @@ mod tests {
         // A load level that adds under 5% is called out as the point where sharing stops paying.
         let flat = json!({"cells": [cell("m", "rocm", 44.0, 100.0, &[(1, 35.0), (4, 60.0), (8, 61.0)])]});
         assert!(findings(&rows(&flat)).iter().any(|l| l.1.contains("more than 4 users at once add nothing")));
+        let level = |t: f64| json!({"aggregate": {"output_token_throughput": t}, "kept_tokens_per_request": 900.0});
+        let shaped = json!({"cells": [{"model": "m", "backend": "vulkan", "status": "complete", "concurrency": {"8": {"aggregate": {"output_token_throughput": 80.0}}},
+            "concurrency_shapes": {"shapes": {"short": {"input_tokens": 60.0, "levels": {"1": level(40.0), "8": level(200.0)}}, "shared": {"input_tokens": 2050.0, "levels": {"1": level(38.0), "8": level(130.0)}}}}}]});
+        assert!(extras(&shaped).iter().any(|l| l.1 == "8 at once write 200 tokens/s in total with short prompts, 80 with a new long prompt each time, 130 when the long prompts share their start (900 of 2050 tokens kept)"), "{:?}", extras(&shaped));
         let serial = json!({"cells": [cell("m", "ollama", 44.0, 100.0, &[(1, 33.6), (4, 21.0)])]});
         assert!(findings(&rows(&serial)).iter().any(|l| l.1.contains("a second user at once adds nothing on ollama")));
     }
