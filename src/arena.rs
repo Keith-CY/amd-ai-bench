@@ -118,6 +118,10 @@ pub fn validate(doc: &Value) -> Result<()> {
         } else if !own_model(c) && registry::model(c["model"].as_str().unwrap_or(""))?.is_embedding() {
             bail!("{name}: an embedding model cannot be a chat cell");
         }
+        // A placement asked for changes the result, a failure included, whatever the engine.
+        if c["tensors_on_gpu"].is_object() || c["identity"]["server"]["tensors_on_gpu"].is_string() {
+            bail!("{name}: measured with --tensors-on-gpu; the arena compares the engine's own placement");
+        }
         if c["status"] == "failed" {
             if c["failure"].as_str().map_or(true, str::is_empty) {
                 bail!("{name}: a failed cell must say why");
@@ -459,6 +463,16 @@ mod tests {
         let other = registry::ServerParams { batch: 4096, ..Default::default() };
         tuned["cells"][0]["digest"] = json!(registry::digest(&registry::identity("g", "rocm", "qwen3-8b-q4", &other).unwrap()));
         assert!(validate(&tuned).unwrap_err().to_string().contains("default settings"));
+        // Tensors moved by request are refused even where the digest is not compared: a build of
+        // your own, or a cell that failed.
+        let mut moved = sample(40.0);
+        moved["cells"][0]["engine_source"] = json!("user");
+        moved["cells"][0]["backend"] = json!("llamacpp-b13990-rocm");
+        moved["cells"][0]["tensors_on_gpu"] = json!({"pattern": "x", "tensors": 1, "mib": 1.0, "names": ["x"]});
+        assert!(validate(&moved).unwrap_err().to_string().contains("--tensors-on-gpu"));
+        let mut failed = sample(40.0);
+        failed["cells"][0] = json!({"model": "qwen3-8b-q4", "backend": "vulkan", "status": "failed", "failure": "unsupported", "identity": {"server": {"tensors_on_gpu": "x"}}});
+        assert!(validate(&failed).unwrap_err().to_string().contains("--tensors-on-gpu"));
     }
 
     #[test]

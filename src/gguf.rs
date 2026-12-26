@@ -8,7 +8,7 @@ use anyhow::{bail, Context, Result};
 use regex::Regex;
 use serde::Serialize;
 use std::fs;
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Read, Seek};
 use std::path::{Path, PathBuf};
 
 const MAGIC: [u8; 4] = *b"GGUF";
@@ -221,6 +221,81 @@ pub fn read(path: &Path) -> Result<Info> {
     parsed.with_context(|| format!("{shown}: cannot read the GGUF header"))
 }
 
+/// One tensor of a model: its name and the bytes its data takes in the file.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Tensor {
+    pub name: String,
+    pub bytes: u64,
+}
+
+/// Every tensor of a model, from the headers of all its parts. A size is the distance to the
+/// next tensor's data, so it includes the padding after the tensor.
+pub fn tensors(first: &Path) -> Result<Vec<Tensor>> {
+    let mut out = Vec::new();
+    for p in parts(first)?.0 {
+        out.extend(part_tensors(&p)?);
+    }
+    Ok(out)
+}
+
+fn part_tensors(path: &Path) -> Result<Vec<Tensor>> {
+    let shown = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let file = fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let len = file.metadata()?.len();
+    let mut r = BufReader::with_capacity(1 << 16, file);
+    let parsed = (|| -> Result<Vec<Tensor>> {
+        if take::<4>(&mut r)? != MAGIC {
+            bail!("not a GGUF file");
+        }
+        let version = u32le(&mut r)?;
+        if !(2..=3).contains(&version) {
+            bail!("GGUF version {version} is not supported (2 and 3 are)");
+        }
+        let (count, metadata) = (u64le(&mut r)?, u64le(&mut r)?);
+        let mut alignment = 32;
+        for _ in 0..metadata {
+            let n = u64le(&mut r)?;
+            if n == 0 || n > KEEP {
+                bail!("a metadata key of {n} bytes is not believable");
+            }
+            let mut key = vec![0u8; n as usize];
+            r.read_exact(&mut key).context("the file ends inside its header")?;
+            let kind = u32le(&mut r)?;
+            if let (b"general.alignment", Kept::Number(a)) = (key.as_slice(), value(&mut r, kind, 0)?) {
+                alignment = a.max(1);
+            }
+        }
+        if count > 1 << 20 {
+            bail!("{count} tensors is not believable");
+        }
+        let mut infos: Vec<(String, u64)> = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            let n = u64le(&mut r)?;
+            if n == 0 || n > KEEP {
+                bail!("a tensor name of {n} bytes is not believable");
+            }
+            let mut name = vec![0u8; n as usize];
+            r.read_exact(&mut name).context("the file ends inside its tensor list")?;
+            let dims = u32le(&mut r)?;
+            if dims > 8 {
+                bail!("a tensor of {dims} dimensions is not believable");
+            }
+            skip(&mut r, u64::from(dims) * 8 + 4)?;
+            infos.push((String::from_utf8_lossy(&name).to_string(), u64le(&mut r)?));
+        }
+        let start = r.stream_position()?.div_ceil(alignment) * alignment;
+        let data = len.checked_sub(start).context("the file ends inside its header")?;
+        let mut order: Vec<usize> = (0..infos.len()).collect();
+        order.sort_by_key(|&i| infos[i].1);
+        let mut bytes = vec![0; infos.len()];
+        for (k, &i) in order.iter().enumerate() {
+            bytes[i] = order.get(k + 1).map_or(data, |&j| infos[j].1).saturating_sub(infos[i].1);
+        }
+        Ok(infos.into_iter().zip(bytes).map(|((name, _), bytes)| Tensor { name, bytes }).collect())
+    })();
+    parsed.with_context(|| format!("{shown}: cannot read the tensor list"))
+}
+
 /// Every part of a model and their total size. `first` is the file itself, or the first part of
 /// a split model (`…-00001-of-0000N.gguf`); the other parts must sit beside it.
 pub fn parts(first: &Path) -> Result<(Vec<PathBuf>, u64)> {
@@ -291,6 +366,29 @@ pub mod testing {
             out.extend(e);
         }
         out.extend([0u8; 64]);
+        out
+    }
+
+    /// A file with a tensor list: each tensor is a name and the bytes of its data, laid out in
+    /// order after the header, every one starting on a 32-byte boundary.
+    pub fn with_tensors(entries: &[Vec<u8>], tensors: &[(&str, u64)]) -> Vec<u8> {
+        let mut out = b"GGUF".to_vec();
+        out.extend(3u32.to_le_bytes());
+        out.extend((tensors.len() as u64).to_le_bytes());
+        out.extend((entries.len() as u64).to_le_bytes());
+        for e in entries {
+            out.extend(e);
+        }
+        let mut offset = 0u64;
+        for (name, bytes) in tensors {
+            text(&mut out, name);
+            out.extend(1u32.to_le_bytes());
+            out.extend(bytes.to_le_bytes());
+            out.extend(0u32.to_le_bytes());
+            out.extend(offset.to_le_bytes());
+            offset += bytes.div_ceil(32) * 32;
+        }
+        out.resize(out.len().div_ceil(32) * 32 + offset as usize, 0);
         out
     }
 
@@ -386,6 +484,22 @@ mod tests {
         fs::write(dir.join("one.gguf"), [0u8; 7]).unwrap();
         assert_eq!(parts(&dir.join("one.gguf")).unwrap().1, 7);
         assert_eq!((stem("Big-Q8_0-00001-of-00003.gguf"), stem("one.gguf")), ("Big-Q8_0".to_string(), "one".to_string()));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tensor_list_is_read_from_every_part() {
+        let dir = folder("gguf-tensors");
+        let meta = [string("general.architecture", "tiny"), strings("tokenizer.ggml.tokens", &["a", "b"])];
+        fs::write(dir.join("T-00001-of-00002.gguf"), with_tensors(&meta, &[("token_embd.weight", 100), ("per_layer_token_embd.weight", 64)])).unwrap();
+        fs::write(dir.join("T-00002-of-00002.gguf"), with_tensors(&[], &[("blk.0.ffn_up.weight", 40)])).unwrap();
+        let t = tensors(&dir.join("T-00001-of-00002.gguf")).unwrap();
+        let got: Vec<(&str, u64)> = t.iter().map(|x| (x.name.as_str(), x.bytes)).collect();
+        // The first tensor's size includes its padding up to the next 32-byte boundary.
+        assert_eq!(got, vec![("token_embd.weight", 128), ("per_layer_token_embd.weight", 64), ("blk.0.ffn_up.weight", 64)]);
+        // A file cut inside its tensor list is refused.
+        fs::write(dir.join("cut.gguf"), &with_tensors(&[], &[("a", 10)])[..30]).unwrap();
+        assert!(tensors(&dir.join("cut.gguf")).unwrap_err().to_string().contains("cut.gguf: cannot read the tensor list"));
         fs::remove_dir_all(dir).unwrap();
     }
 

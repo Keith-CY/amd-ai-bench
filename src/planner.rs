@@ -188,7 +188,7 @@ fn accept(p: &mut Page, a: &mut RunArgs, kind: u8, typed: &str, vram: Option<f64
         return Ok(());
     }
     let (dir, channel) = typed.rsplit_once(' ').ok_or_else(|| vec!["{y:!} add how it reaches the hardware after the folder: vulkan, rocm or cpu".to_string()])?;
-    let e = engine::describe_dir(std::path::Path::new(&home_path(dir.trim())), channel).map_err(fail)?;
+    let e = engine::describe_dir(std::path::Path::new(&home_path(dir.trim())), channel, engine::rocm_runtime(a.rocm_runtime.as_deref(), &a.search).as_deref()).map_err(fail)?;
     // One build of your own per run, and it runs instead of the pinned builds.
     p.builtin.retain(|b| !b.0.starts_with("llamacpp-"));
     p.builtin.iter_mut().for_each(|b| b.2 = false);
@@ -214,7 +214,7 @@ pub fn choose(a: &mut RunArgs, probe: &Value, gpu: &str, defaults: &[String]) ->
         p.own.push((spec, d, true));
     }
     if let (Some(dir), Some(channel)) = (&a.engine_dir, &a.engine_backend) {
-        let e = engine::describe_dir(dir, channel)?;
+        let e = engine::describe_dir(dir, channel, engine::rocm_runtime(a.rocm_runtime.as_deref(), &a.search).as_deref())?;
         p.builtin.iter_mut().for_each(|b| b.2 = false);
         p.builtin.push((e.backend.clone(), crate::report::backend_label(&e.backend), true));
     }

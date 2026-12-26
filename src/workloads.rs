@@ -182,7 +182,8 @@ pub fn sweep(ctx: &Ctx, tag: &str) -> Result<Value> {
             continue;
         }
         crate::ui::board_row(if label == "gpu" { "GPU scan" } else { "CPU scan" }, None, "", 1);
-        let run = Command::new(&bench).env_clear().envs(ctx.env.iter().cloned()).current_dir(bench.parent().unwrap_or(std::path::Path::new("/"))).arg("-m").arg(ctx.weights).args(["-fa", "1", "-o", "json"]).args(&extra).output()?;
+        let placed = if label == "gpu" { placement(ctx) } else { Vec::new() };
+        let run = Command::new(&bench).env_clear().envs(ctx.env.iter().cloned()).current_dir(bench.parent().unwrap_or(std::path::Path::new("/"))).arg("-m").arg(ctx.weights).args(["-fa", "1", "-o", "json"]).args(&extra).args(&placed).output()?;
         let stdout = String::from_utf8_lossy(&run.stdout).to_string();
         std::fs::write(ctx.logs.join(format!("{tag}-sweep-{label}.log")), format!("{stdout}\n{}", String::from_utf8_lossy(&run.stderr)))?;
         let rows = run.status.success().then(|| stdout.find('[').and_then(|start| serde_json::Deserializer::from_str(&stdout[start..]).into_iter::<Vec<Value>>().next()?.ok())).flatten();
@@ -207,6 +208,11 @@ pub fn sweep(ctx: &Ctx, tag: &str) -> Result<Value> {
     Ok(json!({"status": "complete", "default": {"threads": THREADS, "batch": ServerParams::default().batch}, "settings": settings, "fastest_generation": best, "cpu_baseline": cpu_baseline}))
 }
 
+/// `--tensors-on-gpu` for llama-bench, which takes the same pattern as the server.
+fn placement(ctx: &Ctx) -> Vec<String> {
+    ctx.tensors_on_gpu.map_or(Vec::new(), |p| vec!["-ot".into(), format!("{p}={}", ctx.device)])
+}
+
 /// llama.cpp's own benchmark: no HTTP, no chat template. Prefill at 512 and 4,096 tokens,
 /// generation of 128 tokens at depth 0 and 4,096, five repetitions each.
 pub fn llamabench(ctx: &Ctx, tag: &str) -> Result<Value> {
@@ -228,6 +234,7 @@ pub fn llamabench(ctx: &Ctx, tag: &str) -> Result<Value> {
             .arg(ctx.weights)
             .args(["-dev", ctx.device, "-ngl", "999", "-t", &THREADS.to_string(), "-b", &base.batch.to_string(), "-ub", &base.ubatch.to_string(), "-fa", "1", "-ctk", &base.kv_type_k, "-ctv", &base.kv_type_v, "-r", "5", "-o", "json"])
             .args(extra)
+            .args(placement(ctx))
             .output()?;
         let stdout = String::from_utf8_lossy(&run.stdout).to_string();
         std::fs::write(ctx.logs.join(format!("{tag}-llamabench-{label}.log")), format!("{stdout}\n{}", String::from_utf8_lossy(&run.stderr)))?;

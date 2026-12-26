@@ -223,6 +223,10 @@ pub struct ServerParams {
     /// off, so the digests of cells that never set it are unchanged.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub jinja: bool,
+    /// Tensors whose name matches this pattern go to the GPU device, by llama-server's
+    /// `--override-tensor`. Left out of the identity when unset, like `jinja`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tensors_on_gpu: Option<String>,
 }
 
 impl Default for ServerParams {
@@ -240,6 +244,7 @@ impl Default for ServerParams {
             prompt_cache: false,
             context_shift: false,
             jinja: false,
+            tensors_on_gpu: None,
         }
     }
 }
@@ -279,12 +284,22 @@ pub fn server_args(model: &Path, device: &str, port: u16, p: &ServerParams) -> R
     a.extend(["--no-mmproj", "--no-webui"].map(String::from));
     if !p.prompt_cache {
         a.extend(["--cache-ram", "0", "--no-cache-prompt"].map(String::from));
+    } else if p.slots > 1 {
+        // Otherwise every new request copies each idle slot into the prompt cache: with many
+        // slots and a small cache that work keeps evicting what the requests reuse.
+        a.push("--no-cache-idle-slots".into());
     }
     if !p.context_shift {
         a.push("--no-context-shift".into());
     }
     if p.jinja {
         a.push("--jinja".into());
+    }
+    if let Some(pattern) = &p.tensors_on_gpu {
+        if device == "none" {
+            bail!("tensors can be put on the GPU only with a GPU backend");
+        }
+        a.extend(["-ot".to_string(), format!("{pattern}={device}")]);
     }
     Ok(a)
 }
@@ -439,5 +454,29 @@ mod tests {
         // The switch is absent from the identity when off, so existing digests do not move.
         assert!(!serde_json::to_string(&ServerParams::default()).unwrap().contains("jinja"));
         assert!(serde_json::to_string(&tools).unwrap().contains("\"jinja\":true"));
+    }
+
+    #[test]
+    fn idle_slots_are_not_cached_when_several_share_the_prompt_cache() {
+        let args = |p: ServerParams| server_args(Path::new("m.gguf"), "ROCm0", 1234, &p).unwrap();
+        let idle = "--no-cache-idle-slots".to_string();
+        assert!(args(ServerParams { slots: 4, prompt_cache: true, ..Default::default() }).contains(&idle));
+        // One slot has no idle neighbour, and without a prompt cache there is nothing to copy into.
+        assert!(!args(ServerParams { slots: 1, prompt_cache: true, ..Default::default() }).contains(&idle));
+        assert!(!args(ServerParams { slots: 4, ..Default::default() }).contains(&idle));
+    }
+
+    #[test]
+    fn tensors_go_to_the_device_of_the_backend() {
+        let p = ServerParams { tensors_on_gpu: Some(r"per_layer_token_embd\.weight".into()), ..Default::default() };
+        let a = server_args(Path::new("m.gguf"), "Vulkan0", 1234, &p).unwrap();
+        let ot = a.iter().position(|x| x == "-ot").unwrap();
+        assert_eq!(a[ot + 1], r"per_layer_token_embd\.weight=Vulkan0");
+        assert!(server_args(Path::new("m.gguf"), "none", 1234, &p).is_err());
+        assert!(!server_args(Path::new("m.gguf"), "ROCm0", 1234, &ServerParams::default()).unwrap().contains(&"-ot".to_string()));
+        // The setting is part of the identity only when set, so default digests do not move.
+        assert!(!serde_json::to_string(&ServerParams::default()).unwrap().contains("tensors_on_gpu"));
+        let base = ServerParams::default();
+        assert_ne!(digest(&identity("gpu", "rocm", "qwen3-8b-q4", &base).unwrap()), digest(&identity("gpu", "rocm", "qwen3-8b-q4", &p).unwrap()));
     }
 }

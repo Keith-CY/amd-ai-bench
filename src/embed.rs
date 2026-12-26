@@ -750,7 +750,7 @@ pub fn run(b: &Block) -> Vec<Value> {
                 let env = engine::runtime_env(&exe, backend, rocm.as_deref())?;
                 let device = engine::choose_device(&engine::list_devices(&exe, &env)?, &build.device_prefix)?;
                 let weights = engine::model_files(model_id, &registry::model(model_id)?, b.search, b.offline)?;
-                measure(&Ctx { exe: &exe, env: &env, device: &device, weights: &weights, logs: b.logs }, &b.plan, b.gpu, backend, model_id)
+                measure(&Ctx { exe: &exe, env: &env, device: &device, weights: &weights, logs: b.logs, tensors_on_gpu: None }, &b.plan, b.gpu, backend, model_id)
             })();
             let mut entry = prepared.unwrap_or_else(|e| {
                 crate::say!("  not measured: {e}");

@@ -190,6 +190,12 @@ struct RunArgs {
     /// Skip the concurrency scan
     #[arg(long)]
     no_concurrency: bool,
+    /// Put the tensors whose name matches this pattern on the GPU, by llama.cpp's --override-tensor,
+    /// e.g. per_layer_token_embd for the n-gram table that Qwen4-Exp models otherwise keep in system
+    /// memory. The model must have a tensor that matches. Results are filed apart from the fixed
+    /// configuration, so the arena does not take them
+    #[arg(long, value_name = "PATTERN")]
+    tensors_on_gpu: Option<String>,
     /// Extra tests, comma separated: context (long inputs, sent a first time and again), sustained (ten-minute
     /// soak), llamabench (the engine's own benchmark), openloop (requests arriving at fixed
     /// rates), conversation (one growing chat with the prefix cache). The standard preset runs
@@ -337,11 +343,14 @@ struct Ctx<'a> {
     device: &'a str,
     weights: &'a Path,
     logs: &'a Path,
+    /// `--tensors-on-gpu`, given to every server and benchmark of the cell.
+    tensors_on_gpu: Option<&'a str>,
 }
 
 fn start(ctx: &Ctx, tag: &str, params: &ServerParams) -> Result<(engine::Server, engine::Evidence)> {
     let port = engine::free_port()?;
-    let args = registry::server_args(ctx.weights, ctx.device, port, params)?;
+    let params = ServerParams { tensors_on_gpu: ctx.tensors_on_gpu.map(String::from), ..params.clone() };
+    let args = registry::server_args(ctx.weights, ctx.device, port, &params)?;
     let server = engine::launch(ctx.exe, &args, ctx.env, &ctx.logs.join(format!("{tag}.log")), port, Duration::from_secs(900))?;
     let mut proof = engine::evidence(&server.log_text(), ctx.device);
     // A build that runs on the CPU was asked to keep every layer there; that is no fallback.
@@ -358,7 +367,7 @@ fn start(ctx: &Ctx, tag: &str, params: &ServerParams) -> Result<(engine::Server,
 /// Measure one model on one backend. Returns the cell document and its request records.
 fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, concurrency: bool, records: &mut Vec<Record>) -> Result<Value> {
     let tag = format!("{model_id}-{backend}");
-    let base = ServerParams::default();
+    let base = ServerParams { tensors_on_gpu: ctx.tensors_on_gpu.map(String::from), ..Default::default() };
     let id = registry::identity(gpu, backend, model_id, &base)?;
     let mut cell = json!({"digest": registry::digest(&id), "identity": id});
     let recorder = sensors::record(sensors::INTERVAL);
@@ -500,8 +509,25 @@ fn engine_facts(p: &engine::Evidence) -> Vec<(u8, String)> {
     if p.feature_disabled {
         out.push((1, "one feature was turned off".into()));
     }
+    for (k, v) in p.compute_buffer_mib.iter().filter(|(_, v)| **v >= 1024.0) {
+        out.push((1, format!("{:.1} GiB scratch on {k}", v / 1024.0)));
+    }
     out.push((if p.verdict.contains("caveat") { 1 } else { 0 }, p.verdict.replace('_', " ")));
     out
+}
+
+/// The tensors of the model that `--tensors-on-gpu` matches, as stored with the cell: how many,
+/// their size and up to eight names. A pattern that matches nothing is refused before loading.
+fn tensors_on_gpu(pattern: &str, weights: &Path) -> Result<Value> {
+    let re = regex::Regex::new(pattern)?;
+    let all = gguf::tensors(weights)?;
+    let matched: Vec<&gguf::Tensor> = all.iter().filter(|t| re.is_match(&t.name)).collect();
+    if matched.is_empty() {
+        return engine::fail("unsupported", format!("--tensors-on-gpu {pattern}: no tensor of this model matches"));
+    }
+    let mib = matched.iter().map(|t| t.bytes).sum::<u64>() as f64 / (1u64 << 20) as f64;
+    say!("  On the GPU by request: {} tensor{}, {:.0} MiB ({}{})", matched.len(), if matched.len() == 1 { "" } else { "s" }, mib, matched.iter().take(3).map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "), if matched.len() > 3 { ", ..." } else { "" });
+    Ok(json!({"pattern": pattern, "tensors": matched.len(), "mib": (mib * 10.0).round() / 10.0, "names": matched.iter().take(8).map(|t| &t.name).collect::<Vec<_>>()}))
 }
 
 fn tag_of(model: &str, backend: &str) -> String {
@@ -561,8 +587,8 @@ fn run_endpoint(a: &RunArgs, url: &str, probe: Value, gpu: String) -> Result<()>
     if !a.models.is_empty() || a.embed_only || a.image_only {
         bail!("--endpoint measures the model the server is hosting; pick it with --endpoint-model, not --models");
     }
-    if !a.model.is_empty() || a.engine_dir.is_some() || a.engine_backend.is_some() {
-        bail!("--model and --engine-dir are for the built-in runner; --endpoint measures a server that is already running");
+    if !a.model.is_empty() || a.engine_dir.is_some() || a.engine_backend.is_some() || a.tensors_on_gpu.is_some() {
+        bail!("--model, --engine-dir and --tensors-on-gpu are for the built-in runner; --endpoint measures a server that is already running");
     }
     let mut target = endpoint::discover(url, a.endpoint_model.as_deref(), a.endpoint_name.as_deref())?;
     if let Some(c) = a.endpoint_channel.as_deref().filter(|c| !target.engine.ends_with(&format!("-{c}"))) {
@@ -660,11 +686,17 @@ fn run(mut a: RunArgs) -> Result<()> {
     }
     // A build the user brought takes the place of the pinned backends for this run.
     let own_engine = match (&a.engine_dir, &a.engine_backend) {
-        (Some(dir), Some(channel)) => Some(engine::describe_dir(dir, channel)?),
+        (Some(dir), Some(channel)) => Some(engine::describe_dir(dir, channel, engine::rocm_runtime(a.rocm_runtime.as_deref(), &a.search).as_deref())?),
         (Some(_), None) => bail!("--engine-dir needs --engine-backend vulkan, rocm or cpu: the tool cannot tell how your build reaches the hardware"),
         (None, Some(_)) => bail!("--engine-backend goes with --engine-dir"),
         (None, None) => None,
     };
+    if let Some(p) = &a.tensors_on_gpu {
+        regex::Regex::new(p).with_context(|| format!("--tensors-on-gpu {p} is not a pattern this tool can check"))?;
+        if embed_wanted || image_wanted {
+            bail!("--tensors-on-gpu applies to the chat tests only");
+        }
+    }
     if own_engine.is_some() && (embed_wanted || image_wanted) {
         bail!("--engine-dir runs the chat tests only; embed and image use the pinned builds");
     }
@@ -766,13 +798,20 @@ fn run(mut a: RunArgs) -> Result<()> {
                 // On the CPU there is no device to pick: the engine is told to use none.
                 let device = if channel == "cpu" { "none".to_string() } else { engine::choose_device(&engine::list_devices(&exe, &env)?, &prefix)? };
                 let weights = engine::model_files(model_id, &registry::model(model_id)?, &a.search, a.offline)?;
-                let ctx = Ctx { exe: &exe, env: &env, device: &device, weights: &weights, logs: &out.join("logs") };
+                let moved = match &a.tensors_on_gpu {
+                    Some(pattern) => Some(tensors_on_gpu(pattern, &weights)?),
+                    None => None,
+                };
+                let ctx = Ctx { exe: &exe, env: &env, device: &device, weights: &weights, logs: &out.join("logs"), tensors_on_gpu: a.tensors_on_gpu.as_deref() };
                 let first = records.len();
                 let measured = measure(&ctx, &plan, &gpu, backend, model_id, !a.no_concurrency, &mut records);
                 for r in &mut records[first..] {
                     r.cell = Some(format!("{model_id}/{backend}"));
                 }
                 let mut cell = measured?;
+                if let Some(m) = moved {
+                    cell["tensors_on_gpu"] = m;
+                }
                 if cell["status"] == "complete" {
                     let wanted = |t: &str| a.tests.iter().any(|x| x == t) || a.preset == Preset::Standard;
                     // Each extra test reports its own failure and never invalidates the cell.

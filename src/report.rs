@@ -520,8 +520,15 @@ pub fn render(doc: &Value) -> String {
             } else {
                 format!("<span class=badge>{}</span>", esc(e["verdict"].as_str().unwrap_or("unknown")))
             };
-            let buffers = e["model_buffer_mib"].as_object().map(|o| o.iter().map(|(k, v)| format!("{} {:.1} GiB", esc(k), v.as_f64().unwrap_or(0.0) / 1024.0)).collect::<Vec<_>>().join("<br>")).unwrap_or_default();
-            let caveats: Vec<String> = e["fused_ops"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter(|m| m.contains("disabled") || m.contains("device CPU")).map(esc).collect();
+            let mut buffers = e["model_buffer_mib"].as_object().map(|o| o.iter().map(|(k, v)| format!("{} {:.1} GiB", esc(k), v.as_f64().unwrap_or(0.0) / 1024.0)).collect::<Vec<_>>().join("<br>")).unwrap_or_default();
+            // Scratch memory of a gigabyte or more is weights copied for an operation the device lacks.
+            for (k, v) in e["compute_buffer_mib"].as_object().into_iter().flatten().filter(|(_, v)| v.as_f64().unwrap_or(0.0) >= 1024.0) {
+                buffers.push_str(&format!("<br>{} scratch {:.1} GiB", esc(k), v.as_f64().unwrap_or(0.0) / 1024.0));
+            }
+            let mut caveats: Vec<String> = e["fused_ops"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter(|m| m.contains("disabled") || m.contains("device CPU")).map(esc).collect();
+            if let Some(m) = c["tensors_on_gpu"].as_object() {
+                caveats.insert(0, format!("On the GPU by request: <code>{}</code>, {} tensor{}, {:.1} GiB{}", esc(m["pattern"].as_str().unwrap_or("")), m["tensors"], if m["tensors"] == 1 { "" } else { "s" }, m["mib"].as_f64().unwrap_or(0.0) / 1024.0, e["load_mode"].as_str().map_or(String::new(), |l| format!(", weights read with load mode {}", esc(l)))));
+            }
             let detail = if status != "complete" { esc(c["detail"].as_str().unwrap_or("")) } else { caveats.join("<br>") };
             vec![
                 esc(c["model"].as_str().unwrap_or("")),
@@ -703,6 +710,14 @@ mod tests {
         assert!(html.contains("class=\"rocm\"") && html.contains("4 clients"));
         assert!(!html.contains("<script"));
         assert!(!html.contains("Embeddings") && !html.contains("Output quality check"));
+        // A placement asked for, and weights copied to the host for an operation, are both shown.
+        let mut moved = cell("rocm", 4.6);
+        moved["tensors_on_gpu"] = json!({"pattern": "per_layer<x>", "tensors": 1, "mib": 10987.0, "names": ["per_layer_token_embd.weight"]});
+        moved["evidence"]["compute_buffer_mib"] = json!({"ROCm0": 208.6, "ROCm_Host": 11032.0});
+        moved["evidence"]["load_mode"] = json!("none");
+        let html = render(&json!({"gpu_label": "g", "cells": [moved], "probe": {}}));
+        assert!(html.contains("On the GPU by request: <code>per_layer&lt;x&gt;</code>, 1 tensor, 10.7 GiB, weights read with load mode none"));
+        assert!(html.contains("ROCm_Host scratch 10.8 GiB") && !html.contains("ROCm0 scratch"));
     }
 
     #[test]

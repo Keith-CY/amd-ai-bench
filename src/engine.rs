@@ -247,14 +247,19 @@ pub fn device_prefix(channel: &str) -> &'static str {
 
 /// Describe a llama.cpp build the user points at: a folder that holds `llama-server` and maybe
 /// `llama-bench`. `channel` is how that build reaches the hardware; the tool cannot tell.
-pub fn describe_dir(dir: &Path, channel: &str) -> Result<UserEngine> {
+pub fn describe_dir(dir: &Path, channel: &str, rocm: Option<&Path>) -> Result<UserEngine> {
     if !matches!(channel, "rocm" | "vulkan" | "cpu") {
         anyhow::bail!("the engine backend is rocm, vulkan or cpu, not {channel}");
     }
     let exe = fs::canonicalize(dir.join("llama-server")).ok().filter(|p| p.is_file()).with_context(|| format!("{} holds no llama-server", dir.display()))?;
     let folder = exe.parent().context("binary has no directory")?.to_path_buf();
-    let mut c = command(&exe, &[("LD_LIBRARY_PATH".to_string(), folder.display().to_string())]);
-    let out = c.arg("--version").stdin(Stdio::null()).output().with_context(|| format!("cannot run {}", exe.display()))?;
+    // A ROCm build loads the runtime's libraries even to print its version.
+    let env = runtime_env(&exe, channel, rocm).unwrap_or_else(|_| vec![("LD_LIBRARY_PATH".to_string(), folder.display().to_string())]);
+    let out = command(&exe, &env).arg("--version").stdin(Stdio::null()).output().with_context(|| format!("cannot run {}", exe.display()))?;
+    // Its error text names folders, so it is never taken for a version.
+    if !out.status.success() {
+        anyhow::bail!("llama-server in {} does not start ({}){}", dir.display(), out.status, if channel == "rocm" && rocm.is_none() { "; pass --rocm-runtime DIR" } else { "" });
+    }
     let (version, build, commit) = parse_version(&format!("{}\n{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout)));
     // The build number keeps this backend apart from the pinned one in every table.
     let backend = build.map_or(format!("llamacpp-own-{channel}"), |b| format!("llamacpp-b{b}-{channel}"));
@@ -346,6 +351,13 @@ pub struct Evidence {
     pub layers_on_gpu: Option<u32>,
     pub layers_total: Option<u32>,
     pub model_buffer_mib: BTreeMap<String, f64>,
+    /// Scratch memory the scheduler reserved per buffer. A large host entry means weights are
+    /// copied to the host for an operation the device cannot run.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub compute_buffer_mib: BTreeMap<String, f64>,
+    /// How the weights were read: none, mmap, dio and so on, as the engine logs it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load_mode: Option<String>,
     pub slots: Option<u32>,
     pub slot_context: Option<u32>,
     pub fused_ops: Vec<String>,
@@ -367,6 +379,13 @@ pub fn evidence(log: &str, device: &str) -> Evidence {
     for c in re(r"load_tensors:\s+(\S+) model buffer size\s*=\s*([0-9.]+) MiB").captures_iter(log) {
         *e.model_buffer_mib.entry(c[1].to_string()).or_default() += c[2].parse::<f64>().unwrap_or(0.0);
     }
+    for c in re(r"sched_reserve:\s+(\S+) compute buffer size\s*=\s*([0-9.]+) MiB").captures_iter(log) {
+        // A buffer may be reserved more than once; the largest reservation is kept.
+        let v = c[2].parse::<f64>().unwrap_or(0.0);
+        let e = e.compute_buffer_mib.entry(c[1].to_string()).or_default();
+        *e = e.max(v);
+    }
+    e.load_mode = re(r"\(load_mode = (\w+)\)").captures(log).map(|c| c[1].to_string());
     if let Some(c) = re(r"n_slots = (\d+), n_ctx_slot = (\d+)").captures(log) {
         e.slots = c[1].parse().ok();
         e.slot_context = c[2].parse().ok();
@@ -459,6 +478,9 @@ pub fn launch(exe: &Path, args: &[String], env: &[(String, String)], log: &Path,
     loop {
         if let Some(status) = server.child.try_wait()? {
             let text = server.log_text();
+            if text.contains("exceeds device buffer size limit") {
+                return fail("unsupported", format!("server exited with {status} during startup: one buffer would be larger than the device allows"));
+            }
             let kind = if evidence(&text, "").verdict == "out_of_memory" { "out_of_memory" } else { "unsupported" };
             return fail(kind, format!("server exited with {status} during startup"));
         }
@@ -485,11 +507,15 @@ mod tests {
     use super::*;
 
     const LOG: &str = "I llama_prepare_model_devices: using device ROCm0 (AMD Radeon 8050S Graphics) - 98116 MiB free
+I load_tensors: loading model tensors, this can take a while... (load_mode = none)
 I load_tensors: offloaded 42/42 layers to GPU
 I load_tensors:          CPU model buffer size = 10986.57 MiB
 I load_tensors:        ROCm0 model buffer size = 21657.78 MiB
 W resolve_fused_ops: Flash Attention over K/V rows not supported, set to disabled
 W resolve_fused_ops: layer 3 is assigned to device ROCm0 but Flash Attention over K/V rows is assigned to device CPU (usually due to missing support)
+I sched_reserve:      ROCm0 compute buffer size =   208.62 MiB
+I sched_reserve:  ROCm_Host compute buffer size = 11032.00 MiB
+I sched_reserve:  ROCm_Host compute buffer size =    54.00 MiB
 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 18432, kv_unified = 'false'
 ";
 
@@ -498,6 +524,8 @@ I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 18432, kv_unified =
         let e = evidence(LOG, "ROCm0");
         assert_eq!((e.layers_on_gpu, e.layers_total, e.slot_context), (Some(42), Some(42), Some(18432)));
         assert_eq!(e.model_buffer_mib["CPU"], 10986.57);
+        assert_eq!((e.compute_buffer_mib["ROCm0"], e.compute_buffer_mib["ROCm_Host"], e.load_mode.as_deref()), (208.62, 11032.0, Some("none")));
+        assert!(evidence("", "ROCm0").compute_buffer_mib.is_empty() && evidence("", "ROCm0").load_mode.is_none());
         assert!(e.feature_on_cpu && e.feature_disabled);
         assert_eq!(e.verdict, "full_offload_with_caveats");
         assert_eq!(evidence(&LOG.replace("42/42", "30/42"), "ROCm0").verdict, "unexpected_fallback");
@@ -520,20 +548,23 @@ I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 18432, kv_unified =
         let dir = std::env::temp_dir().join(format!("amd-ai-bench-test-engine-dir-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        assert!(describe_dir(&dir, "vulkan").unwrap_err().to_string().contains("holds no llama-server"));
+        assert!(describe_dir(&dir, "vulkan", None).unwrap_err().to_string().contains("holds no llama-server"));
         let exe = dir.join("llama-server");
         fs::write(&exe, "#!/bin/sh\necho 'version: 13990 (a1b2c3d)' >&2\necho 'built with cc for x86_64-linux-gnu' >&2\n").unwrap();
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
-        let e = describe_dir(&dir, "vulkan").unwrap();
+        let e = describe_dir(&dir, "vulkan", None).unwrap();
         assert_eq!((e.backend.as_str(), e.channel.as_str(), e.version.as_str(), e.build, e.commit.as_deref(), e.has_bench), ("llamacpp-b13990-vulkan", "vulkan", "13990 (a1b2c3d)", Some(13990), Some("a1b2c3d"), false));
         assert_eq!(e.server_sha256.len(), 64);
         // What is stored with a result names the version and the checksum, never the folder.
         let stored = serde_json::to_string(&e).unwrap();
         assert!(!stored.contains("amd-ai-bench-test-engine-dir") && stored.contains("13990 (a1b2c3d)"));
         fs::write(dir.join("llama-bench"), "").unwrap();
-        assert!(describe_dir(&dir, "rocm").unwrap().has_bench);
-        assert_eq!(describe_dir(&dir, "rocm").unwrap().backend, "llamacpp-b13990-rocm");
-        assert!(describe_dir(&dir, "cuda").is_err());
+        assert!(describe_dir(&dir, "rocm", None).unwrap().has_bench);
+        assert_eq!(describe_dir(&dir, "rocm", None).unwrap().backend, "llamacpp-b13990-rocm");
+        assert!(describe_dir(&dir, "cuda", None).is_err());
+        // A build that cannot start is refused, and what it printed is not kept as a version.
+        fs::write(&exe, "#!/bin/sh\necho \"$0: error while loading shared libraries\" >&2\nexit 127\n").unwrap();
+        assert!(describe_dir(&dir, "vulkan", None).unwrap_err().to_string().contains("does not start"));
         fs::remove_dir_all(dir).unwrap();
     }
 
