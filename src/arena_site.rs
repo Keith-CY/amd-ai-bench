@@ -142,19 +142,24 @@ fn nav(up: &str, current: &str) -> String {
 /// The foot of every page: the lab's name across the measure, then a title block.
 fn footer(note: &str, data: &str) -> String {
     format!(
-        "<footer class=ft><a class=ft-sig href=\"https://lapla.si/\" aria-label=\"Lapla SI\">{}</a><div class=ft-tb><p>© 2026 Lapla SI</p><p>{note}</p><p>Measured with amd-ai-bench</p><p><a href=\"{data}\">data.json</a></p></div></footer>",
+        "<footer class=ft><a class=\"ft-sig rv\" href=\"https://lapla.si/\" aria-label=\"Lapla SI\">{}</a><div class=\"ft-tb rv\"><p>© 2026 Lapla SI</p><p>{note}</p><p>Measured with amd-ai-bench</p><p><a href=\"{data}\">data.json</a></p></div></footer>",
         logo("ft-logo", 120.0)
     )
 }
 
 fn head(title: &str, csp: &str, current: &str) -> String {
     format!(
-        "<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\"><meta name=viewport content=\"width=device-width,initial-scale=1\"><meta name=color-scheme content=light><title>{}</title><style>{}{BASE}{CSS}</style>{}<main>",
+        "<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\"><meta name=viewport content=\"width=device-width,initial-scale=1\"><meta name=color-scheme content=light><title>{}</title>{}<style>{}{BASE}{CSS}</style>{}<main>",
         esc(&if current == "index.html" { format!("{SECTION_NAME} · {SITE_NAME}") } else { format!("{title} · {SECTION_NAME} · {SITE_NAME}") }),
+        if csp == CSP_SCRIPT { MOTION_READY } else { "" },
         faces(""),
         nav("", current),
     )
 }
+
+/// Marks a page that runs scripts as ready for motion before it first paints: only then do blocks
+/// below the fold wait to rise into place. Pages without scripts show everything at once.
+const MOTION_READY: &str = "<script>document.documentElement.classList.add('motion-ready')</script>";
 
 /// A report page as published on the site: dressed like the board, no scripts can run on it, and
 /// it links back.
@@ -191,10 +196,10 @@ pub fn landing(rows: &[Value]) -> String {
     };
     let up = format!("{SECTION}/");
     let mut h = format!(
-        "<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP_SCRIPT}\"><meta name=viewport content=\"width=device-width,initial-scale=1\"><meta name=color-scheme content=light><meta name=description content=\"Independent measurements of local AI on real machines: speed, waiting time and power, each linked to the run behind it.\"><title>{SITE_NAME}</title><style>{}{BASE}{CSS}{LANDING}</style>\
+        "<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP_SCRIPT}\"><meta name=viewport content=\"width=device-width,initial-scale=1\"><meta name=color-scheme content=light><meta name=description content=\"Independent measurements of local AI on real machines: speed, waiting time and power, each linked to the run behind it.\"><title>{SITE_NAME}</title>{MOTION_READY}<style>{}{BASE}{CSS}{LANDING}</style>\
 {COLS}<header class=hd><a class=brand href=\"index.html\" aria-label=\"{SITE_NAME}\" aria-current=page>{}<span>Arena</span></a><nav class=hd-nav aria-label=\"Sections\"><a href=\"{up}index.html\">{SECTION_NAME}</a></nav><div class=hd-end><a class=hd-cta href=\"https://lapla.si/\">lapla.si {ARROW}</a></div></header><main>\
-<section class=home><p class=eyebrow>{SITE_NAME}</p><h1 class=poster>Local AI, measured where it runs<span class=stop>.</span></h1><div class=home-t><p class=rule>Independent measurements. Every number links to the run that produced it.</p><p class=lede>Speed, waiting time and power from real machines, one family of hardware to a section. Each run keeps the machine, its drivers, the engine and every request.</p></div></section>\
-<section class=secs aria-label=\"Sections\"><h2 class=lbl>Sections</h2><a class=item href=\"{up}index.html\"><span class=item-n>01</span><h3 class=item-h>{SECTION_NAME}</h3><p class=item-t>llama.cpp on ROCm and Vulkan, and the engines owners run themselves, on Radeon graphics and Ryzen AI processors.</p>",
+<section class=home><p class=eyebrow>{SITE_NAME}</p><h1 class=poster>Local AI, measured where it runs<span class=stop>.</span></h1><div class=home-t><p class=rule>Independent measurements. Every number links to the run that produced it.</p><p class=lede>Speed, waiting time and power from real machines, one family of hardware to a section. Each run records the machine, its drivers, the engine and every request.</p></div></section>\
+<section class=secs aria-label=\"Sections\"><h2 class=\"lbl rv\">Sections</h2><a class=\"item rv\" href=\"{up}index.html\"><span class=item-n>01</span><h3 class=item-h>{SECTION_NAME}</h3><p class=item-t>llama.cpp on ROCm and Vulkan, plus the engines that owners run themselves, on Radeon graphics and Ryzen AI processors.</p>",
         faces(&up),
         logo("logo", 21.0),
     );
@@ -204,8 +209,8 @@ pub fn landing(rows: &[Value]) -> String {
         Some(top) => {
             let _ = write!(
                 h,
-                "<div class=item-key><div class=\"fig hot\">{}<small>tokens/s</small></div><span>The fastest so far: {} with <span class=nw>{}</span>, one user.</span></div><span class=item-go>Open the board<i>{ARROW}</i></span><div class=item-dial>{}</div>",
-                tps(top).map_or("–".into(), fmt),
+                "<div class=item-key><div class=fig>{}<small>tokens/s</small></div><span>The fastest so far: {} with <span class=nw>{}</span>, one user.</span></div><span class=item-go>Open the board<i>{ARROW}</i></span><div class=item-dial>{}</div>",
+                figure(&tps(top).map_or("–".into(), fmt)),
                 esc(st(top, "gpu")),
                 esc(st(top, "model")),
                 dial(&sorted)
@@ -218,7 +223,7 @@ pub fn landing(rows: &[Value]) -> String {
     let _ = write!(
         h,
         "</a></section><p class=note>Not affiliated with AMD or with any other company named here. Results are self-reported unless marked verified.</p>{}</main>\
-<script>(function(){{var h=location.hash;if(h.indexOf('=')>0||h==='#add'||h==='#board')location.replace('{up}index.html'+h)}})()</script></html>",
+<script>(function(){{var h=location.hash;if(h.indexOf('=')>0||h==='#add'||h==='#board')location.replace('{up}index.html'+h)}})();{JS_REVEAL}</script></html>",
         footer(&format!("{SITE_NAME} is run by Lapla SI."), &format!("{up}data.json")),
     );
     h
@@ -234,7 +239,7 @@ fn row(r: &Value, i: usize, max: f64, board: bool) -> String {
     if board {
         let _ = write!(
             h,
-            " data-id=\"{}\" data-model=\"{}\" data-gpu=\"{}\" data-backend=\"{}\" data-date=\"{}\" data-verified=\"{}\" data-tps=\"{}\" data-ttft=\"{}\" data-peak=\"{}\"{}",
+            " data-id=\"{}\" data-model=\"{}\" data-gpu=\"{}\" data-backend=\"{}\" data-date=\"{}\" data-verified=\"{}\" data-tps=\"{}\" data-ttft=\"{}\" data-peak=\"{}\"",
             s("id"),
             s("model"),
             s("gpu"),
@@ -244,10 +249,9 @@ fn row(r: &Value, i: usize, max: f64, board: bool) -> String {
             f("tokens_per_second"),
             f("first_token_seconds"),
             f("peak_total_tokens_per_second"),
-            if i == 0 { " class=lead" } else { "" },
         );
     }
-    let _ = write!(h, " style=\"--i:{}\"><span class=rk>{:02}</span><div class=who><b>{}</b><span class=meta>{}{bname}</span>", i.min(12), i + 1, s("model"), glyph(st(r, "backend")));
+    let _ = write!(h, " class=\"rv{}\" style=\"--i:{}\"><span class=rk>{:02}</span><div class=who><b>{}</b><span class=meta>{}{bname}</span>", if board && i == 0 { " lead" } else { "" }, i.min(12), i + 1, s("model"), glyph(st(r, "backend")));
     if board {
         let _ = write!(h, "<span class=\"meta m2\"><a href=\"machines.html#{}\">{}</a>{}</span>", s("machine"), s("gpu"), if st(r, "system").is_empty() { String::new() } else { format!(" · {}", s("system")) });
     } else if !st(r, "kernel").is_empty() {
@@ -322,20 +326,31 @@ fn dial(sorted: &[&Value]) -> String {
             "<div class=\"n{}\" style=\"left:{:.2}%;height:{height}px;--i:{}\" title=\"{} · {} · {}: {} tokens/s\">{}{}</div>",
             if lead { " lead" } else { "" },
             v / axis * 100.0,
-            i.min(20),
+            // The fastest needle rises last, so the scale fills in before the record lands.
+            if lead { with.len().min(DIAL_MARKS).min(21) } else { i.min(20) },
             esc(st(r, "model")),
             esc(&backend_name(st(r, "backend"))),
             esc(st(r, "gpu")),
             fmt(*v),
             glyph(st(r, "backend")),
-            if named { format!("<span>{}</span>", fmt(*v)) } else { String::new() },
+            if lead { format!("<span>{}</span>", figure(&fmt(*v))) } else if named { format!("<span>{}</span>", fmt(*v)) } else { String::new() },
         );
     }
     h + "</div>"
 }
 
+/// A figure whose decimal point wears the red of a headline's full stop: the site's mark for the
+/// fastest result.
+fn figure(v: &str) -> String {
+    match v.split_once('.') {
+        Some((a, b)) => format!("{a}<span class=pt>.</span>{b}"),
+        None => v.to_string(),
+    }
+}
+
 fn card(lead: bool, label: &str, big: &str, unit: &str, text: &str, i: usize) -> String {
-    format!("<div class=hl style=\"--i:{i}\"><span class=lab>{label}</span><div class=\"fig{}\">{big}<small>{unit}</small></div><p>{text}</p></div>", if lead { " hot" } else { "" })
+    let big = if lead { figure(big) } else { big.to_string() };
+    format!("<div class=\"hl rv{}\" style=\"--i:{i}\"><span class=lab>{label}</span><div class=fig>{big}<small>{unit}</small></div><p>{text}</p></div>", if lead { " lead" } else { "" })
 }
 
 /// The facts the board can state from its own rows: the fastest result, the one that drew the
@@ -374,7 +389,7 @@ fn highlights(rows: &[Value], top: &Value) -> String {
         let (winner, hi, lo) = if p.2 > p.1 { ("Vulkan", p.2, p.1) } else { ("ROCm", p.1, p.2) };
         let (v, r) = (both.iter().filter(|x| x.2 > x.1).count(), both.iter().filter(|x| x.1 > x.2).count());
         let rest = if both.len() == 1 { "Same machine, same model, same engine.".to_string() } else { format!("Of {} measured on both, Vulkan is faster on {v} and ROCm on {r}.", plural(both.len(), "model")) };
-        cards.push((false, "ROCm or Vulkan".into(), format!("+{:.0}", gap(p) * 100.0), format!("% faster on {winner}"), format!("{}: {} against {} tokens/s. {rest}", esc(p.0), fmt(hi), fmt(lo))));
+        cards.push((false, "ROCm or Vulkan".into(), format!("{:.0}%", gap(p) * 100.0), format!("faster on {winner}"), format!("{}: {} against {} tokens/s. {rest}", esc(p.0), fmt(hi), fmt(lo))));
     }
     let mut h = String::from("<div class=hls>");
     for (i, (lead, label, big, unit, text)) in cards.iter().enumerate() {
@@ -407,14 +422,14 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
     match sorted.first().filter(|r| tps(r).is_some()) {
         Some(top) => {
             let _ = write!(h, "<h1>{} writes {} tokens a second with {}<span class=stop>.</span></h1>{}</header>", esc(st(top, "gpu")), tps(top).map_or("–".into(), fmt), esc(st(top, "model")), dial(&sorted));
-            let _ = write!(h, "<section><h2 class=lbl><span class=lbl-n></span>Highlights</h2>{}</section>", highlights(rows, top));
+            let _ = write!(h, "<section><h2 class=\"lbl rv\"><span class=lbl-n></span>Highlights</h2>{}</section>", highlights(rows, top));
         }
         None => h.push_str("<h1>No results yet<span class=stop>.</span></h1></header>"),
     }
 
     let _ = write!(
         h,
-        "<section id=board><h2 class=lbl><span class=lbl-n></span>The board</h2><p class=note>{} from {}, ranked on one user sending 2,048 tokens and receiving 256. Measured with amd-ai-bench; the built-in engine is llama.cpp {}, other engines are measured as the user runs them. Results are self-reported unless marked verified. Every row links to its full report.</p>",
+        "<section id=board><h2 class=\"lbl rv\"><span class=lbl-n></span>The board</h2><p class=note>{} from {}, ranked on one user sending 2,048 tokens and receiving 256. Measured with amd-ai-bench, whose built-in engine is llama.cpp {}; other engines are measured as their owners run them. Results are self-reported unless marked verified. Every row links to its full report.</p>",
         plural(rows.len(), "result"),
         plural(accepted, "run"),
         esc(&registry::engine().source_tag)
@@ -446,7 +461,7 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
     }
     h.push_str("</ol><p class=note id=empty hidden>No result matches the filters.</p></section>");
     if !failed.is_empty() {
-        h.push_str("<section><h2 class=lbl><span class=lbl-n></span>Could not run</h2><p class=note>Combinations that were tried and failed. They are part of the record.</p><ul class=rows>");
+        h.push_str("<section><h2 class=\"lbl rv\"><span class=lbl-n></span>Could not run</h2><p class=note>Combinations that were tried and failed. They are part of the record.</p><ul class=rows>");
         for r in failed {
             h.push_str(&fail_row(r, true));
         }
@@ -454,15 +469,15 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
     }
     h.push_str(ADD);
     let _ = write!(h, "<div id=cmp class=\"cmpbar js\" hidden><span id=cmpt role=status></span><a id=cmpgo class=\"btn solid\">Compare<i>{ARROW}</i></a><button type=button id=cmpx>Clear</button></div>");
-    let _ = write!(h, "{}</main><script>{JS_COMMON}{JS_INDEX}</script></html>", footer("Filters and the compare view need JavaScript; the list and the reports do not.", "data.json"));
+    let _ = write!(h, "{}</main><script>{JS_REVEAL}{JS_COMMON}{JS_INDEX}</script></html>", footer("Filters and the compare view need JavaScript; the list and the reports do not.", "data.json"));
     h
 }
 
-const ADD: &str = "<section id=add><h2 class=lbl><span class=lbl-n></span>Add a result</h2><div class=add><ol class=steps>\
-<li><p><b>Run.</b> On the machine, run <code>aab run</code>. The quick preset is enough for a row here; <code>--preset standard</code> adds long inputs, more clients and a sustained load.</p></li>\
-<li><p><b>Submit.</b> Run <code>aab submit &lt;run folder&gt;</code>. It checks the run, writes the submission file into that folder and prints its name. Nothing is uploaded.</p></li>\
-<li><p><b>Pull request.</b> Add the file, under the name it was given, to <code>submissions/</code> on the <code>arena-data</code> branch and open a pull request against that branch. Only runs with the default settings are listed. A check validates the file; once merged, the site rebuilds.</p></li>\
-</ol><div class=aside><div><span class=lab>In the file</span><p>The machine model, BIOS, kernel and driver versions, and the measurements with a digest of the request records.</p></div>\
+const ADD: &str = "<section id=add><h2 class=\"lbl rv\"><span class=lbl-n></span>Add a result</h2><div class=add><ol class=steps>\
+<li class=rv><p><b>Run.</b> On the machine, run <code>aab run</code>. The quick preset is enough for a row here; <code>--preset standard</code> adds long inputs, more clients and a sustained load.</p></li>\
+<li class=rv><p><b>Submit.</b> Run <code>aab submit &lt;run folder&gt;</code>. It checks the run, writes the submission file into that folder and prints its name. Nothing is uploaded.</p></li>\
+<li class=rv><p><b>Pull request.</b> Add the file, under the name it was given, to <code>submissions/</code> on the <code>arena-data</code> branch and open a pull request against that branch. Only runs with the default settings are listed. A check validates the file, and the site rebuilds once the pull request is merged.</p></li>\
+</ol><div class=\"aside rv\"><div><span class=lab>In the file</span><p>The machine model, BIOS, kernel and driver versions, and the measurements with a digest of the request records.</p></div>\
 <div><span class=lab>Not in the file</span><p>No host name, no serial number, no user name. It is a plain JSON file, so you can read it before sending it. Everything on the <code>arena-data</code> branch is public.</p></div></div></div>\
 <p class=note>Results are self-reported. A run sent with its per-request records is marked reproducible once the figures have been recomputed from them, and verified only when a maintainer lists its file name in <code>verified.txt</code>. A result far from the others for the same machine is marked as needing review. A combination that failed is listed as failed.</p></section>";
 
@@ -476,7 +491,7 @@ pub fn machines(rows: &[Value], failed: &[Value]) -> String {
     for r in failed {
         groups.entry(key(r)).or_default().1.push(r);
     }
-    let mut h = head("Machines", CSP_STATIC, "machines.html");
+    let mut h = head("Machines", CSP_SCRIPT, "machines.html");
     let _ = write!(h, "<header class=top><p class=eyebrow>{SECTION_NAME} · {}</p><h1>Machines<span class=stop>.</span></h1><p class=lede>Every result from the same GPU in the same system, across models and engines. One user sending 2,048 tokens and receiving 256. Results are self-reported unless marked verified.</p>", plural(groups.len(), "machine"));
     if groups.len() > 1 {
         h.push_str("<ul class=jump>");
@@ -490,7 +505,7 @@ pub fn machines(rows: &[Value], failed: &[Value]) -> String {
         h.push_str("<p class=note>No results yet.</p>");
     }
     for ((gpu, system, id), (ok, bad)) in &mut groups {
-        let _ = write!(h, "<section id=\"{}\"><h2 class=lbl><span class=lbl-n></span>{}</h2><h3 class=mh>{}</h3><p class=note>{}</p>", esc(id), esc(system), esc(gpu), plural(ok.len() + bad.len(), "result"));
+        let _ = write!(h, "<section id=\"{}\"><h2 class=\"lbl rv\"><span class=lbl-n></span>{}</h2><h3 class=mh>{}</h3><p class=note>{}</p>", esc(id), esc(system), esc(gpu), plural(ok.len() + bad.len(), "result"));
         if !ok.is_empty() {
             ok.sort_by(by_speed);
             let max = tps(ok[0]).unwrap_or(0.0);
@@ -509,7 +524,7 @@ pub fn machines(rows: &[Value], failed: &[Value]) -> String {
         }
         // The newest run describes the machine as last measured.
         if let Some(last) = ok.iter().max_by_key(|r| st(r, "date")) {
-            let _ = write!(h, "<div class=facts><span class=lab>As last measured · {}</span><dl>", esc(st(last, "date")));
+            let _ = write!(h, "<div class=\"facts rv\"><span class=lab>As last measured · {}</span><dl>", esc(st(last, "date")));
             for (k, label) in [("system", "System"), ("bios", "BIOS"), ("os", "OS"), ("kernel", "Kernel"), ("cpu", "CPU"), ("memory", "Memory split"), ("mesa", "Mesa"), ("linux_firmware", "linux-firmware"), ("gpu_driver", "GPU driver and VBIOS")] {
                 let _ = write!(h, "<dt>{label}</dt><dd>{}</dd>", last["facts"][k].as_str().map_or("–".into(), esc));
             }
@@ -517,7 +532,7 @@ pub fn machines(rows: &[Value], failed: &[Value]) -> String {
         }
         h.push_str("</section>");
     }
-    h + &footer("Grouped by GPU label and system model as reported by the machine. Two units of the same model share a section.", "data.json") + "</main></html>"
+    h + &footer("Grouped by GPU label and system model as reported by the machine. Two units of the same model share a section.", "data.json") + "</main><script>" + JS_REVEAL + "</script></html>"
 }
 
 /// The compare view. Its content is built in the browser from the embedded rows.
@@ -525,7 +540,7 @@ pub fn compare(rows: &[Value]) -> String {
     let mut h = head("Compare", CSP_SCRIPT, "compare.html");
     let _ = write!(h, "<header class=top><p class=eyebrow>{SECTION_NAME} · Compare</p><h1>Compare<span class=stop>.</span></h1><p class=lede>Two to four results of the same model, side by side. The address of this page keeps the selection, so it can be shared.</p></header><noscript><div class=card><p>This view needs JavaScript. The <a href=\"index.html\">board</a>, the <a href=\"machines.html\">machine pages</a> and every report work without it.</p></div></noscript>");
     h.push_str("<form id=pick class=\"card js\" aria-label=\"Choose results\"><label class=sel><span class=vh>Model</span><select id=pm name=model></select></label><p class=note id=ph>Pick two to four results.</p><div id=pl class=picks></div></form><div id=out class=js></div>");
-    let _ = write!(h, "{}</main><script type=\"application/json\" id=arena-data>{}</script><script>{JS_COMMON}{JS_COMPARE}</script></html>", footer("Letters mark the selected results. A is the darkest bar, D the faintest.", "data.json"), script_json(&json!({ "rows": rows })));
+    let _ = write!(h, "{}</main><script type=\"application/json\" id=arena-data>{}</script><script>{JS_REVEAL}{JS_COMMON}{JS_COMPARE}</script></html>", footer("Letters mark the selected results. A is the darkest bar, D the faintest.", "data.json"), script_json(&json!({ "rows": rows })));
     h
 }
 
@@ -571,7 +586,10 @@ main{counter-reset:sec}
 .ft-tb>*{min-width:0;margin:0 1.2rem 0 0;padding:.9rem 1.2rem .9rem 0;box-shadow:inset -1px 0 0 var(--line)}
 .ft-tb>*:last-child{box-shadow:none;margin-right:0;padding-right:0}
 .ft-tb a{color:var(--ink);background:linear-gradient(var(--line),var(--line)) 0 100%/100% 1px no-repeat}.ft-tb a:hover{color:var(--sig-d)}
+.pt{color:var(--sig)}
 @keyframes rise{from{opacity:0;transform:translateY(14px)}}@keyframes needle{from{opacity:0;transform:scaleY(0)}}
+@media(prefers-reduced-motion:no-preference){.motion-ready .rv{transition:opacity 700ms var(--e),translate 900ms var(--e)}.motion-ready .rv:not(.in){opacity:0;translate:0 16px}
+.motion-ready .dial:not(.in) .n,.motion-ready .dial:not(.in) .n>span{animation-play-state:paused}}
 @media(max-width:767px){.hd{row-gap:.9rem;padding-top:1rem}.brand{grid-column:1/span 7}.hd-end{grid-column:8/-1}.hd-nav{grid-column:1/-1;grid-row:2;gap:1.1rem;font-size:14.5px;overflow-x:auto}.hd-cta{font-size:14px}
 .ft-tb{grid-template-columns:minmax(0,1fr)}.ft-tb>*{margin:0;padding:.7rem 0;box-shadow:inset 0 -1px 0 var(--line)}.ft-tb>*:last-child{box-shadow:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -583,23 +601,26 @@ button,select,input{font:inherit;color:inherit}[hidden]{display:none!important}h
 .gl{width:10px;height:10px;flex:none;fill:currentColor}.gl .h{fill:none;stroke:currentColor;stroke-width:1.4}
 main{max-width:var(--max);margin:0 auto;padding:0 var(--m)}
 main>section{padding-top:var(--sec)}
-h1{font-weight:760;font-size:clamp(38px,5.2vw,88px);letter-spacing:-.052em;line-height:.92;max-width:19ch;margin:1.1rem 0 0 -.03em;overflow-wrap:anywhere;text-wrap:balance;animation:rise .9s var(--ex) .06s both}
+h1{font-weight:760;font-size:clamp(34px,4.6vw,76px);letter-spacing:-.052em;line-height:.92;max-width:19ch;margin:1.1rem 0 0 -.03em;overflow-wrap:anywhere;text-wrap:balance;animation:rise .9s var(--ex) .06s both}
 h3{font-weight:700;font-size:clamp(22px,1.9vw,29px);letter-spacing:-.03em;line-height:1.1;margin:2.4rem 0 1rem}
 .note{color:var(--ink-2);font-size:16px;max-width:41em}.lbl+.note{margin:-.6rem 0 2rem}
 .lede{color:var(--ink-2);font-size:clamp(17px,.36vw + 12px,20px);line-height:1.45;max-width:38em;margin-top:clamp(1.4rem,3.5vh,2.2rem);animation:rise .9s var(--ex) .12s both}
-.hero,.top{display:flex;flex-direction:column;padding-top:clamp(2.4rem,9vh,5.5rem)}
+.hero,.top{display:flex;flex-direction:column;padding-top:clamp(1.6rem,9vh,5.5rem)}
 .jump{display:flex;gap:.6rem 1.4rem;flex-wrap:wrap;margin-top:1.6rem;font-size:15px;font-weight:500}.jump a{padding-bottom:2px;background:linear-gradient(var(--ink),var(--ink)) 0 100%/100% 1.5px no-repeat}.jump a:hover{color:var(--sig-d)}
-.dial{position:relative;margin-top:clamp(40px,7vh,80px);height:230px;animation:rise 1s var(--ex) .16s both}
+.dial{position:relative;margin-top:clamp(96px,17vh,190px);height:230px}
 .ticks i{position:absolute;bottom:34px;width:1px;height:10px;background:var(--line)}.ticks i.big{height:22px;background:rgb(11 11 11/.45)}
 .labs span{position:absolute;bottom:0;transform:translateX(-50%);color:var(--mute);font:400 12px/1.4 var(--mono)}
-.dial .n{position:absolute;bottom:34px;width:2px;color:var(--ink);background:linear-gradient(to top,rgb(11 11 11/.85),rgb(11 11 11/.1));transform-origin:bottom;animation:needle 1s var(--ex) both;animation-delay:calc(var(--i)*24ms + .2s)}
+.dial .n{position:absolute;bottom:34px;width:2px;color:var(--ink);background:linear-gradient(to top,rgb(11 11 11/.85),rgb(11 11 11/.1));transform-origin:bottom;animation:needle .9s var(--ex) both;animation-delay:calc(var(--i)*24ms + .2s)}
 .dial .n.lead{width:3px;color:var(--sig);background:linear-gradient(to top,var(--sig),rgb(238 59 23/.12))}
 .dial .n svg{position:absolute;top:-14px;left:50%;width:11px;height:11px;transform:translateX(-50%)}
-.dial .n span{position:absolute;top:-36px;left:50%;transform:translateX(-50%);white-space:nowrap;font:500 12px var(--mono);color:var(--ink)}
-.dial .n.lead span{font:760 clamp(34px,5vw,80px)/1 var(--sans);top:auto;bottom:calc(100% + 22px);left:auto;right:-10px;transform:none;letter-spacing:-.052em;color:var(--ink)}
-.hls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:2.4rem var(--g)}
-.hl{display:flex;flex-direction:column;gap:1.1rem;padding-top:.9rem;box-shadow:inset 0 1px 0 var(--line);animation:rise .9s var(--ex) both;animation-delay:calc(var(--i,0)*70ms)}
-.fig{font-weight:700;font-size:clamp(46px,4.6vw,76px);letter-spacing:-.05em;line-height:.86}.fig.hot{color:var(--sig)}
+.dial .n>span{position:absolute;top:-36px;left:50%;transform:translateX(-50%);white-space:nowrap;font:500 12px var(--mono);color:var(--ink)}
+.dial .n.lead>span{font:780 clamp(64px,9.4vw,168px)/.8 var(--sans);top:auto;bottom:calc(100% + 26px);left:auto;right:-.06em;transform:none;letter-spacing:-.055em;color:var(--ink);animation:rise .5s var(--e) both;animation-delay:calc(var(--i)*24ms + .2s + .64s)}
+.hls{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:0 var(--g);align-items:start}
+.hl{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:var(--g);row-gap:.8rem;grid-column:7/-1;padding:.9rem 0 1.8rem;box-shadow:inset 0 1px 0 var(--line)}
+.hl .lab{grid-column:1/-1}.hl p{align-self:end}
+.hl.lead{grid-column:1/span 6;grid-row:1/span 3;display:flex;flex-direction:column;gap:1.4rem;padding-right:var(--g)}.hl.lead:only-child{grid-column:1/-1}
+.hl.lead p{align-self:auto;max-width:30em}.hl.lead .fig{font-size:clamp(88px,10.4vw,188px);letter-spacing:-.058em;line-height:.8}
+.fig{font-weight:700;font-size:clamp(40px,3.6vw,62px);letter-spacing:-.05em;line-height:.86}
 .fig small{display:block;margin-top:.7rem;font:400 12px/1.4 var(--mono);letter-spacing:0;color:var(--mute)}
 .hl p{color:var(--ink-2);font-size:15px;max-width:30em}
 .filters{display:grid;gap:10px;margin-bottom:1.6rem}.fr{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -610,9 +631,10 @@ h3{font-weight:700;font-size:clamp(22px,1.9vw,29px);letter-spacing:-.03em;line-h
 .sel{position:relative;display:inline-flex;max-width:100%}select{-webkit-appearance:none;appearance:none;padding-right:38px;max-width:100%;text-overflow:ellipsis}
 .sel::after{content:"";position:absolute;right:16px;top:50%;width:6px;height:6px;border-right:1.3px solid var(--ink);border-bottom:1.3px solid var(--ink);transform:translateY(-70%) rotate(45deg);pointer-events:none}
 .count{font:400 12px var(--mono);color:var(--mute);margin-left:8px}
-.rows{box-shadow:inset 0 1.5px 0 var(--ink)}
-.rows>li{display:grid;grid-template-columns:34px minmax(0,1.5fr) minmax(0,1.1fr) 120px minmax(0,.9fr) auto;gap:20px;align-items:center;padding:20px 0;box-shadow:inset 0 -1px 0 var(--line);animation:rise .8s var(--ex) both;animation-delay:calc(var(--i,0)*28ms)}
-.rows.still>li{animation:none}
+.rows{position:relative;box-shadow:inset 0 1.5px 0 var(--ink)}
+.rows>li{display:grid;grid-template-columns:34px minmax(0,1.5fr) minmax(0,1.1fr) 120px minmax(0,.9fr) auto;gap:20px;align-items:center;padding:20px 0;box-shadow:inset 0 -1px 0 var(--line)}
+.rows>li.ghost{position:absolute;left:0;right:0;pointer-events:none}
+.motion-ready .rows>li.rv:not(.in) .ln i{transform:scaleX(0)!important}
 .rows>li.fail{grid-template-columns:minmax(0,1.5fr) minmax(0,1.5fr) auto}
 .rk{font:400 12px var(--mono);color:var(--sig-d)}
 .who b{display:block;font-weight:600;font-size:18px;letter-spacing:-.015em;overflow-wrap:anywhere}
@@ -622,15 +644,15 @@ h3{font-weight:700;font-size:clamp(22px,1.9vw,29px);letter-spacing:-.03em;line-h
 .badge.g{color:var(--ink);box-shadow:inset 0 0 0 1.3px var(--ink)}.badge.g::before{content:"✓ "}
 .badge.w,.badge.c{color:var(--ink)}.badge.w::before{content:"! ";color:var(--sig-d)}.badge.c{box-shadow:inset 0 0 0 1.3px var(--sig-d)}
 .badge.d{color:var(--sig-d);box-shadow:inset 0 0 0 1px var(--sig-d)}
-.ln{height:8px;background:var(--tint-2);overflow:hidden}.ln i{display:block;height:100%;background:var(--ink);transform-origin:left;transition:transform .7s var(--ex)}
+.ln{height:8px;background:var(--tint-2);overflow:hidden}.ln i{display:block;height:100%;background:var(--ink);transform-origin:left;transition:transform .8s var(--ex) .1s}
 li.lead .ln i{background:var(--sig)}
 .v{text-align:right}.vn{display:block;font-weight:700;font-size:30px;letter-spacing:-.045em;line-height:1}.vu{display:block;font:400 11.5px var(--mono);color:var(--mute);margin-top:7px}
 .x{font:400 12px/1.75 var(--mono);color:var(--ink-2)}
 .act{display:flex;flex-direction:column;align-items:flex-end;gap:5px;font:400 12px/1.5 var(--mono);color:var(--mute);white-space:nowrap}.act a{color:var(--ink);background:linear-gradient(var(--ink),var(--ink)) 0 100%/100% 1px no-repeat}.act a:hover{color:var(--sig-d)}
 .pick{display:inline-flex;align-items:center;gap:8px;min-height:28px;cursor:pointer}.pick:has(:disabled){opacity:.35;cursor:default}
 input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--ink)}
-.cmpbar{position:fixed;z-index:9;left:50%;bottom:max(var(--g),env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:8px;align-items:center;padding:.5rem .5rem .5rem 1.1rem;font-size:14px;background:var(--paper);box-shadow:inset 0 0 0 1.5px var(--ink),0 22px 44px -28px rgb(11 11 11/.45);width:max-content;max-width:calc(100vw - 2*var(--m))}
-.cmpbar span{margin-right:10px;min-width:0}.btn[aria-disabled]{background:var(--tint);color:var(--mute);cursor:default}.btn[aria-disabled] i{background:var(--tint-2);color:var(--mute)}
+.cmpbar{position:fixed;z-index:9;left:50%;bottom:max(var(--g),env(safe-area-inset-bottom));transform:translateX(-50%);opacity:0;translate:0 16px;transition:opacity 240ms var(--e),translate 240ms var(--e);display:flex;gap:8px;align-items:center;padding:.5rem .5rem .5rem 1.1rem;font-size:14px;background:var(--paper);box-shadow:inset 0 0 0 1.5px var(--ink),0 22px 44px -28px rgb(11 11 11/.45);width:max-content;max-width:calc(100vw - 2*var(--m))}
+.cmpbar.on{opacity:1;translate:none}.cmpbar:not(.on){transition-duration:160ms}.cmpbar span{margin-right:10px;min-width:0}.btn[aria-disabled]{background:var(--tint);color:var(--mute);cursor:default}.btn[aria-disabled] i{background:var(--tint-2);color:var(--mute)}
 .add{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:var(--g);align-items:start}
 .steps{counter-reset:s}.steps li{counter-increment:s;display:grid;grid-template-columns:3.2rem minmax(0,1fr);align-items:baseline;padding:1.1rem 0;box-shadow:inset 0 1px 0 var(--line);color:var(--ink-2);font-size:16px}.steps li:first-child{padding-top:.2rem;box-shadow:none}
 .steps li::before{content:"0" counter(s);font:400 12px var(--mono);color:var(--sig-d)}.steps b{color:var(--ink);font-weight:600}.steps p{max-width:40em}.steps code,.aside code{white-space:nowrap}
@@ -651,7 +673,7 @@ dd{font-weight:500;overflow-wrap:anywhere;padding:.55rem 1.1rem;box-shadow:inset
 .lt{display:grid;place-items:center;width:24px;height:24px;flex:none;box-shadow:inset 0 0 0 1.3px var(--ink);font:500 11.5px/1 var(--mono)}
 .bars{margin-top:16px}.bg{margin-top:16px}.bg:first-child{margin-top:0}.bc{font:400 12px var(--mono);color:var(--mute);margin-bottom:6px}
 .br{display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;align-items:center;min-height:22px}.bk{font:500 12px var(--mono);color:var(--ink-2)}.bk b{font-weight:500}
-.bt{display:flex;align-items:center;gap:8px;min-width:0}.bar{display:block;flex:none;height:8px;min-width:2px}.bv{font:400 12px var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.bt{display:flex;align-items:center;gap:8px;min-width:0}.bar{display:block;flex:none;height:8px;min-width:2px;transform-origin:0 50%}.bv{font:400 12px var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
 .o0{background:var(--ink)}.o1{background:rgb(11 11 11/.62)}.o2{background:rgb(11 11 11/.4)}.o3{background:rgb(11 11 11/.24)}
 details{margin-top:18px}summary{display:inline-flex;align-items:center;min-height:32px;font-size:14px;font-weight:500;cursor:pointer;list-style:none;padding-bottom:1px;background:linear-gradient(var(--ink),var(--ink)) 0 100%/100% 1px no-repeat}summary::-webkit-details-marker{display:none}
 .wrap{overflow-x:auto;margin-top:12px}table{width:100%;border-collapse:collapse;font:400 13px/1.3 var(--mono);font-variant-numeric:tabular-nums}
@@ -660,7 +682,8 @@ tr:first-child th{box-shadow:inset 0 1.5px 0 var(--ink),inset 0 -1px 0 var(--ink
 td.n,th.n{text-align:right}tr.diff th,tr.diff td{background:var(--tint)}th .badge{margin-left:6px;padding:2px 6px}
 @media(max-width:1100px){.rows>li{grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;padding:18px 0}.rk{display:none}.who{grid-column:1;grid-row:1}.v{grid-column:2;grid-row:1}.ln{grid-column:1/3;grid-row:2}.x{grid-column:1/3;grid-row:3}.act{grid-column:1/3;grid-row:4;flex-direction:row;align-items:center;gap:16px;flex-wrap:wrap}
 .rows>li.fail{grid-template-columns:minmax(0,1fr)}.rows>li.fail>*{grid-column:1;grid-row:auto}}
-@media(max-width:767px){.dial{height:190px}.dial .n span{display:none}.dial .n.lead span{display:block}.labs span:nth-child(even){display:none}
+@media(max-width:767px){.hls{grid-template-columns:minmax(0,1fr);row-gap:0}.hl,.hl.lead{grid-column:1/-1;grid-row:auto}.hl.lead{padding:.9rem 0 2.4rem}
+.dial{height:190px;margin-top:clamp(84px,13vh,120px)}.dial .n>span{display:none}.dial .n.lead>span{display:block}.labs span:nth-child(even){display:none}
 .add{grid-template-columns:minmax(0,1fr)}dl{grid-template-columns:minmax(0,1fr)}dt{padding-bottom:0;box-shadow:none}
 .wrap table,.wrap tr,.wrap th,.wrap td{display:block}.wrap tr:first-child{display:none}.wrap tr{padding:10px 0;box-shadow:inset 0 -1px 0 var(--line)}.wrap th,.wrap td{box-shadow:none;padding:2px 0;text-align:left}.wrap td{display:flex;gap:12px}.wrap td::before{content:attr(data-l);font:500 12px/1.7 var(--mono);color:var(--mute);min-width:16px}
 .cmpbar{flex-wrap:wrap;justify-content:flex-end}.cmpbar span{flex-basis:100%;margin:0 0 4px}}
@@ -670,7 +693,7 @@ td.n,th.n{text-align:right}tr.diff th,tr.diff td{background:var(--tint)}th .badg
 /// The landing page: the statement, then one entry for each section, laid out as lapla.si lists
 /// its research reports.
 const LANDING: &str = r##"
-.home{padding-top:clamp(2.4rem,9vh,5.5rem)}
+.home{padding-top:clamp(1.6rem,9vh,5.5rem)}
 h1.poster{font-weight:800;font-size:clamp(52px,9.2vw,176px);line-height:.86;letter-spacing:-.055em;max-width:11ch;margin:1.1rem 0 0 -.04em}
 .home-t{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--g);align-items:start;margin-top:clamp(1.8rem,5vh,3rem)}
 .home-t .rule{grid-column:1/span 4;grid-row:1;max-width:24em;padding-top:.8rem;box-shadow:inset 0 1.5px 0 var(--ink);font:400 12px/1.5 var(--mono);color:var(--ink-2)}
@@ -684,15 +707,15 @@ h1.poster{font-weight:800;font-size:clamp(52px,9.2vw,176px);line-height:.86;lett
 .item-meta{grid-column:2/span 7;grid-row:3;justify-self:start;display:flex;margin-top:.5rem;box-shadow:inset 0 0 0 1px var(--ink);font:400 12px var(--mono)}
 .item-meta span{padding:.45rem .8rem;box-shadow:inset -1px 0 0 var(--ink)}.item-meta span:last-child{box-shadow:none}
 .item-key{grid-column:10/-1;grid-row:1/span 2;display:grid;align-content:start;gap:.75rem;padding-top:.25rem}
-.item-key .fig{font-size:clamp(46px,4.6vw,76px)}.item-key>span{max-width:22em;font:400 12px/1.45 var(--mono);color:var(--mute)}
+.item-key .fig{font-size:clamp(56px,5.6vw,96px);letter-spacing:-.055em}.item-key>span{max-width:22em;font:400 12px/1.45 var(--mono);color:var(--mute)}
 .item-go{grid-column:10/-1;grid-row:3;align-self:end;justify-self:start;display:inline-flex;align-items:center;gap:.8rem;font-size:15px;font-weight:560}
 .item-go i{display:grid;place-items:center;width:34px;height:34px;flex:none;background:var(--sig);color:var(--paper);transition:transform 380ms var(--e)}
 .item:hover .item-go i{transform:translate(3px,-2px)}.item:active .item-go i{transform:scale(.95)}
-.item-dial{grid-column:2/-1;grid-row:4}.item-dial .dial{margin-top:1.4rem;height:180px}.item-dial .dial .n.lead span{display:none}
+.item-dial{grid-column:2/-1;grid-row:4}.item-dial .dial{margin-top:2.4rem;height:180px}.item-dial .dial .n.lead>span{display:none}
 .secs+.note{margin-top:1.2rem;font-size:14px;color:var(--mute)}
 .nw{white-space:nowrap}
 @media(max-width:767px){.home-t .rule,.home-t .lede{grid-column:1/-1}.home-t .lede{grid-row:1;margin-bottom:1.6rem}.home-t .rule{grid-row:2}
-.item>*{grid-column:1/-1!important;grid-row:auto!important}.item-n{padding-top:0}.item-key{margin-top:1rem}.item-dial .dial{height:160px}}
+.item>*{grid-column:1/-1!important;grid-row:auto!important}.item-n{padding-top:0}.item-key{margin-top:1rem}.item-dial .dial{height:160px;margin-top:2rem}}
 @media(max-width:560px){.item-meta .dt{display:none}}
 "##;
 
@@ -701,7 +724,7 @@ h1.poster{font-weight:800;font-size:clamp(52px,9.2vw,176px);line-height:.86;lett
 const REPORT_SKIN: &str = r##"
 :root{--page:#fff;--surface:#fff;--ink:#0b0b0b;--ink2:#3b3b3b;--rule:rgb(11 11 11/.13);--s-rocm:#0b0b0b;--s-vulkan:#8a8a85;--warn:#c42d0b;--crit:#c42d0b;--good:#0b0b0b}
 body{font-size:16px}
-main{counter-reset:sec;max-width:var(--max);padding:clamp(2.4rem,9vh,5.5rem) var(--m) 0}
+main{counter-reset:sec;max-width:var(--max);padding:clamp(1.6rem,9vh,5.5rem) var(--m) 0}
 h1+.sub{max-width:52em}
 h1{font-weight:760;font-size:clamp(36px,5.4vw,84px);letter-spacing:-.052em;line-height:.92;margin:1.1rem 0 1rem -.03em;text-wrap:balance;animation:rise .9s var(--ex) .06s both}
 h2{counter-increment:sec;display:flex;gap:.8rem;margin:var(--sec) 0 1.4rem;padding-top:.55rem;box-shadow:inset 0 1.5px 0 var(--ink);font:400 12px/1.45 var(--mono);color:var(--ink-2)}
@@ -721,6 +744,16 @@ svg text{font-family:var(--mono);font-size:11px}
 .legend{font:400 12px/1.6 var(--mono);flex-wrap:wrap}.legend i{width:16px;height:8px;border-radius:0;vertical-align:middle}
 details{margin-top:14px}summary{display:inline-flex;align-items:center;min-height:32px;font-size:14px;font-weight:500;color:var(--ink);list-style:none;padding-bottom:1px;background:linear-gradient(var(--ink),var(--ink)) 0 100%/100% 1px no-repeat}summary::-webkit-details-marker{display:none}
 .badge{font:400 11.5px/1.4 var(--mono);border:0;border-radius:0;box-shadow:inset 0 0 0 1px var(--rule);padding:3px 8px;white-space:normal}
+"##;
+
+/// Reveal on scroll, as lapla.si's main.js does: a block marked `rv` rises into place when it comes
+/// into view, at most eight at a time 40 ms apart; the dial's needles wait until the dial is seen.
+/// Without scripts or with reduced motion everything is simply there.
+const JS_REVEAL: &str = r##"(function(){var d=document,r=d.documentElement;r.classList.add('motion-ready');
+var els=[].slice.call(d.querySelectorAll('.rv,.dial'));
+if(!('IntersectionObserver' in window)){els.forEach(function(e){e.classList.add('in')});return}
+var io=new IntersectionObserver(function(es){es.filter(function(e){return e.isIntersecting}).sort(function(a,b){return a.boundingClientRect.top-b.boundingClientRect.top||a.boundingClientRect.left-b.boundingClientRect.left}).forEach(function(e,i){var t=e.target;t.style.transitionDelay=Math.min(i,8)*40+'ms';t.classList.add('in');t.addEventListener('transitionend',function(){t.style.transitionDelay=''},{once:true});io.unobserve(t)})},{rootMargin:'0px 0px -8% 0px'});
+els.forEach(function(e){io.observe(e)})})();
 "##;
 
 const JS_COMMON: &str = r##"'use strict';
@@ -749,7 +782,7 @@ function at(e,k){return e.getAttribute('data-'+k)||''}
 function nm(e,k){var v=parseFloat(at(e,k));return isFinite(v)?v:null}
 function apply(move){
 var model=E.model.value,backend=E.backend.value,gpu=E.gpu.value,sort=E.sort.value,key=M[sort]?sort:'tps',m=M[key],vis=[],max=0,was=null;
-if(move&&!still){list.classList.add('still');was=items.map(function(e){return e.hidden?null:e.getBoundingClientRect()})}
+var lr=null;if(move&&!still){list.classList.add('still');lr=list.getBoundingClientRect();was=items.map(function(e){return e.hidden?null:e.getBoundingClientRect()})}
 items.forEach(function(e){var ok=(!model||at(e,'model')===model)&&(!backend||at(e,'backend')===backend)&&(!gpu||at(e,'gpu')===gpu)&&(!E.verified.checked||at(e,'verified')==='1');e.hidden=!ok;if(ok)vis.push(e)});
 vis.sort(function(a,b){
 if(sort==='date'){var x=at(a,'date'),y=at(b,'date');if(x!==y)return x<y?1:-1}
@@ -762,10 +795,16 @@ e.querySelector('.ln i').style.transform='scaleX('+(v!=null&&max>0?(v/max).toFix
 if(i===0)e.classList.add('lead');else e.classList.remove('lead')});
 empty.hidden=vis.length>0;
 count.textContent=vis.length===items.length?'':vis.length+' of '+items.length+' shown';
-if(was){var H=window.innerHeight;items.forEach(function(e,i){if(e.hidden)return;var b=e.getBoundingClientRect(),o=was[i];
-if((b.bottom<0||b.top>H)&&(!o||o.bottom<0||o.top>H))return;
-var dy=o?o.top-b.top:16;if(o&&!dy)return;
-e.animate([{transform:'translateY('+dy+'px)',opacity:o?1:0},{transform:'none',opacity:1}],{duration:520,easing:'cubic-bezier(.32,.72,0,1)'})})}
+if(was){var H=window.innerHeight,off=function(o){return!o||o.bottom<0||o.top>H};
+// A row that leaves fades where it stood while the others move; one that arrives from out of view
+// rises the last few pixels into place, so no frame shows an empty list.
+items.forEach(function(e,i){var o=was[i];if(!e.hidden||off(o))return;var g=e.cloneNode(true);g.hidden=false;g.classList.add('ghost','in');g.setAttribute('aria-hidden','true');g.inert=true;
+q(g,'input').forEach(function(x){x.disabled=true;x.removeAttribute('name')});g.style.top=(o.top-lr.top)+'px';list.appendChild(g);
+g.animate([{opacity:1,transform:'none'},{opacity:0,transform:'translateY(-8px)'}],{duration:220,easing:'cubic-bezier(.4,0,1,1)',fill:'forwards'}).finished.then(function(){g.remove()},function(){g.remove()})});
+items.forEach(function(e,i){if(e.hidden)return;var b=e.getBoundingClientRect(),o=was[i],from=off(o);
+if((b.bottom<0||b.top>H)&&from)return;
+var dy=from?16:o.top-b.top;if(!from&&!dy)return;
+e.animate([{transform:'translateY('+dy+'px)',opacity:from?0:1},{transform:'none',opacity:1}],{duration:from?440:520,delay:from?170:0,fill:'backwards',easing:'cubic-bezier(.16,1,.3,1)'})})}
 }
 function set(k,v){var c=E[k],i;if(c.options){for(i=0;i<c.options.length;i++)if(c.options[i].value===v)c.selectedIndex=i}else q(f,'input[name="'+k+'"]').forEach(function(r){if(r.value===v)r.checked=true})}
 function save(){
@@ -781,11 +820,13 @@ if(k==='verified')E.verified.checked=v==='1';else if(KEYS.indexOf(k)>=0)set(k,v)
 function picked(){
 var on=boxes.filter(function(b){return b.checked}),model=on.length?on[0].getAttribute('data-model'):null;
 boxes.forEach(function(b){b.disabled=!b.checked&&(on.length>=4||(model!==null&&b.getAttribute('data-model')!==model))});
-cmp.hidden=!on.length;
+show(on.length>0);
 cmpt.textContent=on.length+' selected'+(on.length<2?'. Pick two to four of the same model.':' · '+model);
 if(on.length>=2){go.setAttribute('href','compare.html#r='+on.map(function(b){return encodeURIComponent(b.value)}).join(','));go.removeAttribute('aria-disabled')}
 else{go.removeAttribute('href');go.setAttribute('aria-disabled','true')}
 }
+function show(v){clearTimeout(show.t);if(v){var was=cmp.hidden;cmp.hidden=false;if(was)requestAnimationFrame(function(){requestAnimationFrame(function(){cmp.classList.add('on')})});else cmp.classList.add('on')}
+else if(!cmp.hidden){cmp.classList.remove('on');show.t=setTimeout(function(){cmp.hidden=true},still?0:160)}}
 f.addEventListener('submit',function(e){e.preventDefault()});
 f.addEventListener('change',function(){apply(true);save()});
 d.getElementById('reset').addEventListener('click',function(){f.reset();apply(true);save()});
@@ -799,6 +840,7 @@ const JS_COMPARE: &str = r##"(function(){
 var src=d.getElementById('arena-data'),out=d.getElementById('out'),pm=d.getElementById('pm'),pl=d.getElementById('pl'),ph=d.getElementById('ph');if(!src||!out)return;
 var rows=[];try{rows=JSON.parse(src.textContent).rows||[]}catch(e){}
 d.documentElement.classList.add('js');
+var still=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches||!out.animate;
 var byId=Object.create(null),models=[],sel=[],L=['A','B','C','D'];
 rows.forEach(function(r){if(typeof r.id==='string'){byId[r.id]=r;if(models.indexOf(r.model)<0)models.push(r.model)}});
 models.sort();
@@ -832,13 +874,18 @@ vals.forEach(function(a){a.forEach(function(v){if(v!=null)max=Math.max(max,v)})}
 card.appendChild(el('h3',null,title));card.appendChild(el('p','sub',note));
 if(!(max>0)){card.appendChild(el('p','sub','No measurement in the selected results.'));return card}
 cats.forEach(function(c,ci){var g=el('div','bg');g.appendChild(el('div','bc',c.label));
-sel.forEach(function(r,i){var v=vals[ci][i];g.appendChild(barRow(L[i],'',shade(i),v,max,L[i]+' · '+name(r)+', '+c.label+': '+(v==null?'no measurement':fmt(v)+' '+unit)))});box.appendChild(g)});
+sel.forEach(function(r,i){var v=vals[ci][i],row=barRow(L[i],'',shade(i),v,max,L[i]+' · '+name(r)+', '+c.label+': '+(v==null?'no measurement':fmt(v)+' '+unit)),b=row.querySelector('.bar');if(b)b.setAttribute('data-k',title+'|'+c.k+'|'+r.id);g.appendChild(row)});box.appendChild(g)});
 card.appendChild(box);
 var det=el('details');det.appendChild(el('summary',null,'Table'));
 det.appendChild(table(['Request'].concat(sel.map(function(r,i){return L[i]})),cats.map(function(c,ci){return[c.label].concat(vals[ci].map(function(v){return v==null?'–':fmt(v)}))})));
 card.appendChild(det);return card}
 function keys(field,cmpf){var k=[];sel.forEach(function(r){Object.keys(r[field]||{}).forEach(function(x){if(k.indexOf(x)<0)k.push(x)})});return k.sort(cmpf)}
 function render(){
+var prev=Object.create(null);q(out,'.bar[data-k]').forEach(function(b){prev[b.getAttribute('data-k')]=b.getBoundingClientRect().width});
+draw();if(still)return;var n=0;
+q(out,'.bar[data-k]').forEach(function(b){var w=b.getBoundingClientRect().width,p=prev[b.getAttribute('data-k')];if(!(w>0))return;var from=p==null?0:p/w;if(Math.abs(from-1)<.01)return;
+b.animate([{transform:'scaleX('+from.toFixed(4)+')'},{transform:'none'}],{duration:p==null?480:360,delay:p==null?Math.min(n++,8)*20:0,fill:'backwards',easing:'cubic-bezier(.16,1,.3,1)'})})}
+function draw(){
 clear(out);
 if(sel.length<2){out.appendChild(el('p','sub',sel.length?'One result selected. Pick at least one more of the same model.':'Nothing selected yet. Pick results above, or tick rows on the leaderboard.'));return}
 var card=el('div','card'),ul=el('ul','key');card.appendChild(el('h3',null,sel[0].model));
