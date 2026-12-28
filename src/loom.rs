@@ -183,16 +183,36 @@ pub fn device(status: &Value) -> Option<String> {
 /// Start loom-serve on the package and wait until it answers. Returns the server, which stops
 /// when dropped, the target to measure, which records how the server was started, and what the
 /// tool saw of it for the cell's evidence. The server's log and status go to `logs`.
-pub fn start(dir: &Path, exe: &Path, extra: &[String], logs: &Path) -> Result<(engine::Server, Target, Value)> {
+/// A deployment of the package's card under the card's own name that drafts at most `depth` tokens
+/// after each one, in place of the preset's setting.
+pub fn deployment(name: &str, card: &Path, depth: u32) -> Result<Value> {
+    if depth > 15 {
+        bail!("--loom-draft-depth {depth}: Loom drafts at most 15 tokens after each one");
+    }
+    Ok(json!({"name": name, "model": {"path": card}, "definition": {"kind": "text", "draft_depth": depth}}))
+}
+
+pub fn start(dir: &Path, exe: &Path, extra: &[String], draft_depth: Option<u32>, logs: &Path) -> Result<(engine::Server, Target, Value)> {
     let package = package(dir)?;
     let options = options(extra)?;
     let devices = devices_file(&options)?;
     let env = engine::runtime_env(exe, "native", None)?;
     let version = version(exe, &env);
     let port = engine::free_port()?;
-    let mut args = vec![format!("--model={}", dir.display()), format!("--listen=127.0.0.1:{port}")];
+    // The package itself, or a deployment document beside the logs that refers to its card.
+    let model = match draft_depth {
+        None => dir.display().to_string(),
+        Some(depth) => {
+            let doc = deployment(package["id"].as_str().unwrap_or("model"), &dir.canonicalize()?.join("model.json"), depth)?;
+            let file = logs.canonicalize()?.join("loom-deployment.json");
+            fs::write(&file, serde_json::to_string_pretty(&doc)?)?;
+            file.display().to_string()
+        }
+    };
+    let mut args = vec![format!("--model={model}"), format!("--listen=127.0.0.1:{port}")];
     args.extend(options.iter().cloned());
-    crate::say!("Starting loom-serve {} on {} ({})", version.as_deref().unwrap_or("?"), package["id"].as_str().unwrap_or("?"), shown(&options).join(" "));
+    let drafting = draft_depth.map_or(String::new(), |d| format!(", drafting at most {d} tokens"));
+    crate::say!("Starting loom-serve {} on {} ({}{drafting})", version.as_deref().unwrap_or("?"), package["id"].as_str().unwrap_or("?"), shown(&options).join(" "));
     // A model that cannot be registered leaves the server up but never ready: stop at once.
     let failed = |agent: &ureq::Agent, port: u16| agent.get(&format!("http://127.0.0.1:{port}/v1/status")).call().ok().and_then(|r| r.into_json::<Value>().ok()).and_then(|s| registration_failure(&s));
     let server = engine::launch_watching(exe, &args, &env, &logs.join("loom-serve.log"), port, STARTUP, failed)?;
@@ -212,6 +232,9 @@ pub fn start(dir: &Path, exe: &Path, extra: &[String], logs: &Path) -> Result<(e
         "devices": devices,
         "package": package,
     }));
+    if let (Some(depth), Some(s)) = (draft_depth, target.server.as_mut()) {
+        s["draft_depth"] = json!(depth);
+    }
     let seen = json!({"startup_seconds": server.startup_seconds, "device": device(&status)});
     Ok((server, target, seen))
 }
@@ -359,7 +382,7 @@ read x < hold
         assert_eq!(unsafe { libc::mkfifo(hold.as_ptr(), 0o600) }, 0);
         serve(bin.clone());
         let spin = ["--device=amdgpu://?completion_spin_ns=4294967295".to_string()];
-        let (server, target, seen) = start(&pkg, &exe, &spin, &logs).unwrap();
+        let (server, target, seen) = start(&pkg, &exe, &spin, None, &logs).unwrap();
         assert_eq!((target.engine.as_str(), target.version.as_deref(), target.model.as_str()), ("loom-native", Some("0.3.0 (e2c41a72)"), "Qwen/Qwen4-35B-A3B"));
         // Thinking off and replies of the asked length, as with the built-in engine.
         assert_eq!(target.profile.keep, vec!["ignore_eos", "chat_template_kwargs"]);
@@ -375,12 +398,29 @@ read x < hold
         // Other options are another cell.
         let other = Target { server: Some(json!({"options": ["--device=amdgpu", "--wait_mode=blocking"]})), ..target.clone() };
         assert_ne!(endpoint::digest(&id), endpoint::digest(&endpoint::identity(&other, "Radeon 8050S")));
+        assert!(s.get("draft_depth").is_none());
+        drop(server);
+        // Another drafting depth is a deployment of the same card, and another cell.
+        fs::remove_file(bin.join("args.txt")).unwrap();
+        serve(bin.clone());
+        let (server, flat, _) = start(&pkg, &exe, &[], Some(0), &logs).unwrap();
+        let args = fs::read_to_string(bin.join("args.txt")).unwrap();
+        let doc_file = logs.canonicalize().unwrap().join("loom-deployment.json");
+        assert!(args.contains(&format!("--model={}", doc_file.display())), "{args}");
+        let doc: Value = serde_json::from_str(&fs::read_to_string(&doc_file).unwrap()).unwrap();
+        assert_eq!((doc["name"].as_str(), doc["definition"]["draft_depth"].as_u64(), doc["definition"]["kind"].as_str()), (Some("Qwen/Qwen4-35B-A3B"), Some(0), Some("text")));
+        assert_eq!(doc["model"]["path"].as_str().map(PathBuf::from), Some(pkg.canonicalize().unwrap().join("model.json")));
+        let flat_id = endpoint::identity(&flat, "Radeon 8050S");
+        assert_eq!(flat_id["server"]["draft_depth"].as_u64(), Some(0));
+        assert!(!flat_id.to_string().contains("amd-ai-bench-test-loom-start"));
+        assert_ne!(endpoint::digest(&flat_id), endpoint::digest(&endpoint::identity(&Target { server: Some(json!({"options": ["--device=amdgpu"]})), ..flat.clone() }, "Radeon 8050S")));
+        assert!(deployment("m", Path::new("/c/model.json"), 16).is_err());
         drop(server);
         // A model the server cannot register stops the start at once, with the server's reason.
         let begin = std::time::Instant::now();
         fs::remove_file(bin.join("args.txt")).unwrap();
         serve(bin.clone());
-        let err = start(&pkg, &exe, &["--fake_fail".to_string()], &logs).err().unwrap().to_string();
+        let err = start(&pkg, &exe, &["--fake_fail".to_string()], None, &logs).err().unwrap().to_string();
         assert!(err.contains("physical pool budget") && begin.elapsed() < Duration::from_secs(60), "{err}");
         fs::remove_dir_all(dir).unwrap();
     }

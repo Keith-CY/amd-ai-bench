@@ -122,6 +122,9 @@ pub fn validate(doc: &Value) -> Result<()> {
         if c["tensors_on_gpu"].is_object() || c["identity"]["server"]["tensors_on_gpu"].is_string() {
             bail!("{name}: measured with --tensors-on-gpu; the arena compares the engine's own placement");
         }
+        if c["identity"]["server"]["draft"].is_object() {
+            bail!("{name}: measured with --draft-mtp; the arena compares the fixed configuration, which drafts nothing");
+        }
         if c["status"] == "failed" {
             if c["failure"].as_str().map_or(true, str::is_empty) {
                 bail!("{name}: a failed cell must say why");
@@ -476,6 +479,12 @@ mod tests {
         let mut failed = sample(40.0);
         failed["cells"][0] = json!({"model": "qwen3-8b-q4", "backend": "vulkan", "status": "failed", "failure": "unsupported", "identity": {"server": {"tensors_on_gpu": "x"}}});
         assert!(validate(&failed).unwrap_err().to_string().contains("--tensors-on-gpu"));
+        // So are cells that drafted tokens, for the same reason.
+        let mut drafted = sample(40.0);
+        drafted["cells"][0]["engine_source"] = json!("user");
+        drafted["cells"][0]["backend"] = json!("llamacpp-b13990-rocm");
+        drafted["cells"][0]["identity"]["server"]["draft"] = json!({"name": "mtp.gguf", "size": 1, "sha256": "c"});
+        assert!(validate(&drafted).unwrap_err().to_string().contains("--draft-mtp"));
     }
 
     #[test]

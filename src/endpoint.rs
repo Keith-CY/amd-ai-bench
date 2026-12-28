@@ -313,6 +313,16 @@ pub fn judge_long(mut r: Record, input: u64) -> Record {
 /// An "again" wait under this share of the first wait means the server reused what it had read.
 pub const REUSED_BELOW: f64 = 0.2;
 
+/// A server that drafts tokens (an MTP head) writes faster the more of them it keeps: record how
+/// many it drafted and what share it kept, when it says.
+pub fn note_drafts(cell: &mut Value, ok: &[&Record]) {
+    let (drafted, accepted) = ok.iter().fold((0u64, 0u64), |(d, a), r| (d + r.server_draft_n.unwrap_or(0), a + r.server_draft_accepted.unwrap_or(0)));
+    if drafted > 0 {
+        cell["evidence"]["drafted_tokens"] = json!(drafted);
+        cell["evidence"]["draft_accepted_share"] = json!((accepted as f64 / drafted as f64 * 1000.0).round() / 1000.0);
+    }
+}
+
 /// One long input per size, sent a first time, then again unchanged, then as the start of a chat
 /// that goes on for one more turn. A server we did not start cannot be told to forget a prompt,
 /// so every first send uses a prompt no request has used before. The second send and the
@@ -586,12 +596,7 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
         cell["evidence"]["largest_cached_tokens"] = json!(ok.iter().filter_map(|r| r.server_cache_n).max());
         cell["evidence"]["engine_generate_tokens_per_second"] = json!(median(|r| r.server_decode_tps));
         cell["evidence"]["engine_read_tokens_per_second"] = json!(median(|r| r.server_prefill_tps));
-        // A server that drafts tokens (Loom with an MTP head) writes faster the more it accepts.
-        let (drafted, accepted) = ok.iter().fold((0u64, 0u64), |(d, a), r| (d + r.server_draft_n.unwrap_or(0), a + r.server_draft_accepted.unwrap_or(0)));
-        if drafted > 0 {
-            cell["evidence"]["drafted_tokens"] = json!(drafted);
-            cell["evidence"]["draft_accepted_share"] = json!((accepted as f64 / drafted as f64 * 1000.0).round() / 1000.0);
-        }
+        note_drafts(&mut cell, &ok);
         window = Some((began, recording.elapsed().as_secs_f64(), mine.iter().filter(|r| r.ok).filter_map(|r| r.output_sequence_length).sum()));
         records.extend(mine);
 

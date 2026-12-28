@@ -197,6 +197,12 @@ struct RunArgs {
     /// configuration, so the arena does not take them
     #[arg(long, value_name = "PATTERN")]
     tensors_on_gpu: Option<String>,
+    /// Draft tokens with this multi-token prediction head, by llama.cpp's --spec-type draft-mtp: a
+    /// GGUF file with only the model's MTP layers, such as the mtp-*.gguf published beside a model.
+    /// The cell records the file's name, size and checksum and how many drafted tokens were kept.
+    /// Results are filed apart from the fixed configuration, so the arena does not take them
+    #[arg(long, value_name = "FILE")]
+    draft_mtp: Option<PathBuf>,
     /// Extra tests, comma separated: context (long inputs, sent a first time and again), sustained (ten-minute
     /// soak), llamabench (the engine's own benchmark), openloop (requests arriving at fixed
     /// rates), conversation (one growing chat with the prefix cache). The standard preset runs
@@ -284,6 +290,11 @@ struct RunArgs {
     /// Without a --device the server runs on the AMD GPU (--device=amdgpu)
     #[arg(long, value_name = "OPTION", allow_hyphen_values = true)]
     loom_arg: Vec<String>,
+    /// With --loom: draft at most this many tokens after each one, in place of the model card's own
+    /// setting; 0 drafts nothing. The tool starts the server on a deployment document that refers to
+    /// the package's card
+    #[arg(long, value_name = "N", requires = "loom")]
+    loom_draft_depth: Option<u32>,
 }
 
 struct Plan {
@@ -360,11 +371,21 @@ struct Ctx<'a> {
     logs: &'a Path,
     /// `--tensors-on-gpu`, given to every server and benchmark of the cell.
     tensors_on_gpu: Option<&'a str>,
+    /// `--draft-mtp`, given to every server of the cell.
+    draft: Option<&'a registry::Draft>,
+}
+
+/// The settings a server of this cell runs with: drafting, when asked for, is part of them.
+fn drafting(ctx: &Ctx, params: ServerParams) -> ServerParams {
+    match ctx.draft {
+        Some(d) => ServerParams { speculation: "draft-mtp".into(), draft: Some(d.clone()), ..params },
+        None => params,
+    }
 }
 
 fn start(ctx: &Ctx, tag: &str, params: &ServerParams) -> Result<(engine::Server, engine::Evidence)> {
     let port = engine::free_port()?;
-    let params = ServerParams { tensors_on_gpu: ctx.tensors_on_gpu.map(String::from), ..params.clone() };
+    let params = drafting(ctx, ServerParams { tensors_on_gpu: ctx.tensors_on_gpu.map(String::from), ..params.clone() });
     let args = registry::server_args(ctx.weights, ctx.device, port, &params)?;
     let server = engine::launch(ctx.exe, &args, ctx.env, &ctx.logs.join(format!("{tag}.log")), port, Duration::from_secs(900))?;
     let mut proof = engine::evidence(&server.log_text(), ctx.device);
@@ -382,7 +403,7 @@ fn start(ctx: &Ctx, tag: &str, params: &ServerParams) -> Result<(engine::Server,
 /// Measure one model on one backend. Returns the cell document and its request records.
 fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, concurrency: bool, records: &mut Vec<Record>) -> Result<Value> {
     let tag = format!("{model_id}-{backend}");
-    let base = ServerParams { tensors_on_gpu: ctx.tensors_on_gpu.map(String::from), ..Default::default() };
+    let base = drafting(ctx, ServerParams { tensors_on_gpu: ctx.tensors_on_gpu.map(String::from), ..Default::default() });
     let id = registry::identity(gpu, backend, model_id, &base)?;
     let mut cell = json!({"digest": registry::digest(&id), "identity": id});
     let recorder = sensors::record(sensors::INTERVAL);
@@ -430,6 +451,7 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
             single.insert(tier, serde_json::to_value(metrics::aggregate(&rows))?);
         }
         cell["single"] = Value::Object(single);
+        endpoint::note_drafts(&mut cell, &mine.iter().filter(|r| r.ok).collect::<Vec<_>>());
         ui::result(&cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64().map_or(String::new(), |t| format!("{t:.1}")), true);
         window = Some((began, recording.elapsed().as_secs_f64(), mine.iter().filter(|r| r.ok).filter_map(|r| r.output_sequence_length).sum()));
         let (read, write) = sensors::request_spans(&mine, began);
@@ -447,7 +469,7 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
                 let row = format!("{level} user{}", if level == 1 { "" } else { "s" });
                 ui::sub(&row, "");
                 let params = ServerParams { slots: level, slot_context: 4096, ..Default::default() };
-                let level_id = registry::identity(gpu, backend, model_id, &params)?;
+                let level_id = registry::identity(gpu, backend, model_id, &drafting(ctx, params.clone()))?;
                 let mut entry = json!({"digest": registry::digest(&level_id), "status": "complete"});
                 let run = (|| -> Result<Vec<Record>> {
                     let (server, _) = start(ctx, &format!("{tag}-c{level}"), &params)?;
@@ -629,18 +651,21 @@ fn run_loom(a: &RunArgs, dir: &Path, probe: Value, gpu: String) -> Result<()> {
     if a.endpoint.is_some() || !a.also_endpoint.is_empty() {
         bail!("--loom starts its own server; it does not go with --endpoint or --also-endpoint");
     }
-    if !a.models.is_empty() || a.embed_only || a.image_only || !a.model.is_empty() || a.engine_dir.is_some() || a.engine_backend.is_some() || a.tensors_on_gpu.is_some() {
-        bail!("--models, --model, --engine-dir and --tensors-on-gpu are for the built-in runner; --loom measures the model in the package");
+    if !a.models.is_empty() || a.embed_only || a.image_only || !a.model.is_empty() || a.engine_dir.is_some() || a.engine_backend.is_some() || a.tensors_on_gpu.is_some() || a.draft_mtp.is_some() {
+        bail!("--models, --model, --engine-dir, --tensors-on-gpu and --draft-mtp are for the built-in runner; --loom measures the model in the package");
     }
     // Checked before waiting for the locks.
     loom::package(dir)?;
     loom::devices_file(&loom::options(&a.loom_arg)?)?;
+    if let Some(depth) = a.loom_draft_depth {
+        loom::deployment("check", Path::new("model.json"), depth)?;
+    }
     let exe = loom::find_serve(a.loom_serve.as_deref())?;
     let run_id = format!("{}-{:04x}", utc_now().replace([':', '-'], ""), std::process::id() & 0xffff);
     let out = a.out.clone().unwrap_or_else(|| engine::home().join("runs").join(&run_id));
     fs::create_dir_all(out.join("logs"))?;
     let _locks = engine::exclusive(&a.lock)?;
-    let (_server, target, extra) = loom::start(dir, &exe, &a.loom_arg, &out.join("logs"))?;
+    let (_server, target, extra) = loom::start(dir, &exe, &a.loom_arg, a.loom_draft_depth, &out.join("logs"))?;
     measure_target(a, &target, probe, gpu, &out, run_id, extra)
 }
 
@@ -754,6 +779,18 @@ fn run(mut a: RunArgs) -> Result<()> {
             bail!("--tensors-on-gpu applies to the chat tests only");
         }
     }
+    let draft = match &a.draft_mtp {
+        Some(file) => {
+            if embed_wanted || image_wanted {
+                bail!("--draft-mtp applies to the chat tests only");
+            }
+            let size = fs::metadata(file).with_context(|| format!("--draft-mtp {}: no such file", file.display()))?.len();
+            let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            say!("Checking the drafting file {name}");
+            Some(registry::Draft { name, size, sha256: engine::sha256_file(file)?, path: file.clone() })
+        }
+        None => None,
+    };
     if own_engine.is_some() && (embed_wanted || image_wanted) {
         bail!("--engine-dir runs the chat tests only; embed and image use the pinned builds");
     }
@@ -859,7 +896,7 @@ fn run(mut a: RunArgs) -> Result<()> {
                     Some(pattern) => Some(tensors_on_gpu(pattern, &weights)?),
                     None => None,
                 };
-                let ctx = Ctx { exe: &exe, env: &env, device: &device, weights: &weights, logs: &out.join("logs"), tensors_on_gpu: a.tensors_on_gpu.as_deref() };
+                let ctx = Ctx { exe: &exe, env: &env, device: &device, weights: &weights, logs: &out.join("logs"), tensors_on_gpu: a.tensors_on_gpu.as_deref(), draft: draft.as_ref() };
                 let first = records.len();
                 let measured = measure(&ctx, &plan, &gpu, backend, model_id, !a.no_concurrency, &mut records);
                 for r in &mut records[first..] {

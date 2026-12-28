@@ -227,6 +227,20 @@ pub struct ServerParams {
     /// `--override-tensor`. Left out of the identity when unset, like `jinja`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tensors_on_gpu: Option<String>,
+    /// The file that drafts tokens for the model when `speculation` is not `none`, by name,
+    /// size and SHA-256. Left out of the identity when unset, like `jinja`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<Draft>,
+}
+
+/// A drafting file given to the server: what is recorded of it, and where it is, which is not.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Draft {
+    pub name: String,
+    pub size: u64,
+    pub sha256: String,
+    #[serde(skip)]
+    pub path: PathBuf,
 }
 
 impl Default for ServerParams {
@@ -245,6 +259,7 @@ impl Default for ServerParams {
             context_shift: false,
             jinja: false,
             tensors_on_gpu: None,
+            draft: None,
         }
     }
 }
@@ -255,8 +270,8 @@ pub const THREADS: u32 = 8;
 
 /// llama-server arguments for one cell. Flags verified against b13304.
 pub fn server_args(model: &Path, device: &str, port: u16, p: &ServerParams) -> Result<Vec<String>> {
-    if p.speculation != "none" {
-        bail!("speculative decoding is not wired into this runner yet");
+    if p.speculation != "none" && p.draft.is_none() {
+        bail!("speculative decoding needs a drafting file");
     }
     let mut a: Vec<String> = vec!["-m".into(), model.display().to_string()];
     let pairs = [
@@ -280,6 +295,10 @@ pub fn server_args(model: &Path, device: &str, port: u16, p: &ServerParams) -> R
     for (k, v) in pairs {
         a.push(k.into());
         a.push(v);
+    }
+    if let Some(d) = &p.draft {
+        // The drafting head on the same device as the model, all of it.
+        a.extend(["--spec-draft-model".to_string(), d.path.display().to_string(), "--spec-draft-ngl".to_string(), "all".to_string()]);
     }
     a.extend(["--no-mmproj", "--no-webui"].map(String::from));
     if !p.prompt_cache {
@@ -400,6 +419,21 @@ mod tests {
             digest(&identity("other", "rocm", "qwen3-8b-q4", &base).unwrap()),
         ];
         assert!(others.iter().all(|d| d != &a));
+    }
+
+    #[test]
+    fn a_drafting_file_reaches_the_server_and_the_identity_without_its_folder() {
+        let base = ServerParams::default();
+        assert!(server_args(Path::new("/m.gguf"), "ROCm0", 1, &ServerParams { speculation: "draft-mtp".into(), ..base.clone() }).is_err());
+        let draft = Draft { name: "mtp-Qwen4-35B-A3B-Q8_0.gguf".into(), size: 2006806176, sha256: "c".repeat(64), path: PathBuf::from("/srv/private/mtp-Qwen4-35B-A3B-Q8_0.gguf") };
+        let mtp = ServerParams { speculation: "draft-mtp".into(), draft: Some(draft), ..base.clone() };
+        let args = server_args(Path::new("/m.gguf"), "ROCm0", 1, &mtp).unwrap().join(" ");
+        assert!(args.contains("--spec-type draft-mtp") && args.contains("--spec-draft-model /srv/private/mtp-Qwen4-35B-A3B-Q8_0.gguf --spec-draft-ngl all"), "{args}");
+        let shown = serde_json::to_string(&identity("gpu", "rocm", "qwen3-8b-q4", &mtp).unwrap()).unwrap();
+        assert!(shown.contains("mtp-Qwen4-35B-A3B-Q8_0.gguf") && !shown.contains("/srv/private"), "{shown}");
+        assert_ne!(digest(&identity("gpu", "rocm", "qwen3-8b-q4", &mtp).unwrap()), digest(&identity("gpu", "rocm", "qwen3-8b-q4", &base).unwrap()));
+        // Without a draft the identity has no draft field, so earlier digests stay.
+        assert!(!serde_json::to_string(&identity("gpu", "rocm", "qwen3-8b-q4", &base).unwrap()).unwrap().contains("draft"));
     }
 
     fn user_model(sha: &str, size: u64) -> Model {
