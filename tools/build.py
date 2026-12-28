@@ -100,7 +100,7 @@ phase_table = table(["Channel", "Phase", "Seconds", "GPU busy, %", "Package powe
     for c in PH["cells"] for k, name in (("load", "Loading the model"), ("read_prompt", "Reading prompts"), ("write_reply", "Writing replies"))], num_from=2)
 
 REPO = "https://github.com/Keith-CY/amd-ai-bench/tree/lab-data"
-page = f"""<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'"><meta name=viewport content="width=device-width,initial-scale=1"><meta name=color-scheme content=dark><title>GPU and NPU together · AMD AI Arena lab</title><style>
+page = f"""<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'"><meta name=viewport content="width=device-width,initial-scale=1"><meta name=color-scheme content=dark><title>GPU and NPU together · Lab · AMD · Lapla Arena</title><style>
 @font-face{{font-family:Sora;src:url(../fonts/sora.woff2) format("woff2");font-weight:100 800;font-display:swap}}
 @font-face{{font-family:"Martian Mono";src:url(../fonts/martian-mono.woff2) format("woff2");font-weight:100 800;font-display:swap}}
 *,*::before,*::after{{box-sizing:border-box}}
@@ -111,12 +111,14 @@ body::before{{content:"";position:fixed;inset:0;background:radial-gradient(60vw 
 h1,h2,h3,p,ul,ol{{margin:0}}ul,ol{{padding:0;list-style:none}}
 a{{color:inherit;text-underline-offset:3px;text-decoration-color:rgb(244 241 234/.35)}}a:hover{{text-decoration-color:currentColor}}
 :focus-visible{{outline:2px solid var(--sig);outline-offset:3px}}
-code{{font:500 .84em var(--mono);background:rgb(255 255 255/.07);padding:2px 6px;border-radius:6px;overflow-wrap:anywhere}}
+code{{font:500 max(11px,.84em) var(--mono);background:rgb(255 255 255/.07);padding:2px 6px;border-radius:6px;overflow-wrap:anywhere}}
 .mono{{font:500 11px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase}}
 .nav{{position:fixed;z-index:10;top:22px;left:50%;transform:translateX(-50%);display:flex;gap:2px;align-items:center;padding:6px;border-radius:999px;background:rgb(20 20 20/.6);-webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 1px rgb(255 255 255/.08);max-width:calc(100vw - 16px)}}
-.nav a{{display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;font-size:13px;color:var(--mute);white-space:nowrap;text-decoration:none;transition:color .4s var(--e),background .4s var(--e)}}
+.nav a{{display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;font-size:13px;color:var(--mute);white-space:nowrap;text-decoration:none;transition:color .4s var(--e),background .4s var(--e),transform .4s var(--e)}}
 .nav a:hover,.nav a[aria-current]{{color:var(--ink);background:rgb(255 255 255/.07)}}
-.nav .brand{{font-weight:700;font-size:15px;color:var(--ink);letter-spacing:-.01em}}.nav .brand:hover{{background:none}}
+.nav a:active{{transform:scale(.97)}}
+.nav .brand{{display:inline-flex;align-items:center;gap:10px;font-weight:700;font-size:15px;color:var(--ink);letter-spacing:-.01em;padding:0 10px 0 16px}}.nav .brand:hover{{background:none}}.nav .sec{{font:500 11px/1 var(--mono);letter-spacing:.1em;padding:6px 9px;border-radius:99px;background:rgb(255 178 36/.14);color:var(--sig)}}
+.nav .cta,.nav .cta:hover{{background:var(--sig);color:#1a1200;font-weight:600}}
 main{{position:relative;max-width:1180px;margin:0 auto;padding:0 var(--m) 120px}}
 .top{{padding:150px 0 0}}
 .tag{{display:inline-block;padding:7px 14px;border-radius:999px;background:rgb(255 255 255/.06);color:var(--mute);animation:rise .9s var(--e) both}}
@@ -143,9 +145,9 @@ details{{margin-top:22px}}summary{{cursor:pointer;color:var(--mute);font-size:14
 footer{{margin-top:110px;color:var(--mute);font-size:13px}}
 @keyframes rise{{from{{opacity:0;transform:translateY(18px)}}to{{opacity:1;transform:none}}}}
 @media (prefers-reduced-motion:reduce){{*{{animation:none!important;transition:none!important}}}}
-@media (max-width:760px){{.pair{{grid-template-columns:1fr}}.top{{padding-top:120px}}}}
+@media (max-width:767px){{.pair{{grid-template-columns:1fr}}.top{{padding-top:120px}}.nav a{{padding:0 11px;font-size:12.5px;min-height:40px}}.nav .brand{{padding:0 6px 0 8px}}.nav .lp,.nav .cta{{display:none}}}}
 </style>
-<nav class=nav aria-label=Site><a class=brand href="../">AMD AI Arena</a><a href="./" aria-current=page>GPU and NPU together</a><a href="{REPO}">Data</a></nav>
+<nav class=nav aria-label=Site><a class=brand href="../../index.html" title="Lapla Arena: all sections"><span class=lp>Lapla Arena</span><span class=sec>AMD</span></a><a href="../index.html">Board</a><a href="../machines.html">Machines</a><a href="../compare.html">Compare</a><a href="./" aria-current=page>Lab</a><a href="../index.html#add" class=cta>Add a result</a></nav>
 <main>
 <div class=top>
 <span class="tag mono">Lab note · 24 Dec 2026 · small sample</span>
