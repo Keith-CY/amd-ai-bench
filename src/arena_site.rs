@@ -339,6 +339,119 @@ fn dial(sorted: &[&Value]) -> String {
     h + "</div>"
 }
 
+/// The stand-in reply every lane of the replay writes. The page's script cuts it into
+/// `RACE_TOKENS` pieces the size of a token; a test keeps the two in step.
+const RACE_REPLY: &str = "Every result on this board answers the same request: a prompt of 2,048 tokens, then a reply of 256. The clock starts when the request is sent. Two figures come out of it: how long the machine reads before the first word appears, and how fast the rest of the reply arrives. A token is a piece of a word, so 256 tokens come to about two hundred words, roughly the length of this reply. At forty tokens a second, a reply this long takes about six seconds, faster than anyone reads. At ten, it takes almost half a minute, and the wait before the first word grows with the size of the model and the length of the prompt. One machine can also answer several people at once: each of them gets fewer tokens a second, but together they get more. The board measures that trade as well. Two results with the same speed can still feel different, because one of them takes longer to start; these lanes show exactly where that happens. Every figure here was measured on hardware that people own, with the drivers and engines they run, and every result links to its full report.";
+const RACE_TOKENS: usize = 256;
+const RACE_LANES: usize = 6;
+const RACE_SETS: usize = 4;
+const ICON_REPLAY: &str = "<svg width=13 height=13 viewBox=\"0 0 16 16\" fill=none stroke=currentColor stroke-width=1.6 stroke-linecap=round aria-hidden=true><path d=\"M3 8a5 5 0 1 0 1.6-3.7M3 2.6v2.6h2.6\"/></svg>";
+
+/// An engine named in a sentence: "llama.cpp with Vulkan", "fastflowlm on the NPU".
+fn engine_prose(b: &str) -> String {
+    let n = backend_name(b);
+    match n.split_once(" · ") {
+        Some((e, c @ ("NPU" | "CPU"))) => format!("{e} on the {c}"),
+        Some((e, c)) => format!("{e} with {c}"),
+        None => n,
+    }
+}
+
+/// The time on a clock or a ruler, one digit after the point.
+fn clock_digits(t: f64) -> String {
+    format!("{t:.1}").chars().map(|c| if c == '.' { "<i>.</i>".to_string() } else { format!("<b>{c}</b>") }).collect()
+}
+
+/// The fastest result for each key, fastest first.
+fn best_by<'a>(rows: &[&'a Value], key: impl Fn(&Value) -> String) -> Vec<&'a Value> {
+    let mut seen = std::collections::HashSet::new();
+    rows.iter().copied().filter(|r| seen.insert(key(r))).collect()
+}
+
+/// The top of the board: results replayed at the speed they were measured. Each lane waits as long
+/// as its first word took, then writes the same reply at its mean speed. Without a script, or with
+/// reduced motion, the lanes show how the replay ends.
+fn race(sorted: &[&Value]) -> String {
+    let ft = |r: &Value| r["first_token_seconds"].as_f64().filter(|v| *v >= 0.0);
+    let timed: Vec<&Value> = sorted.iter().copied().filter(|r| tps(r).is_some_and(|v| v > 0.0) && ft(r).is_some()).collect();
+    let Some(top) = timed.first() else { return String::new() };
+    let top_id = st(top, "id");
+    let many_gpus = best_by(&timed, |r| st(r, "gpu").to_string()).len() > 1;
+    let mut sets: Vec<(String, Vec<&Value>)> = vec![("Each model's fastest".into(), best_by(&timed, |r| st(r, "model").to_string()).into_iter().take(RACE_LANES).collect())];
+    for model in best_by(&timed, |r| st(r, "model").to_string()) {
+        let of: Vec<&Value> = timed.iter().copied().filter(|r| st(r, "model") == st(model, "model")).collect();
+        let lanes: Vec<&Value> = best_by(&of, |r| format!("{}\u{0}{}", st(r, "gpu"), st(r, "backend"))).into_iter().take(RACE_LANES).collect();
+        if lanes.len() > 1 && sets.len() <= RACE_SETS {
+            sets.push((st(model, "model").to_string(), lanes));
+        }
+    }
+    let end = |r: &Value| ft(r).unwrap_or(0.0) + (RACE_TOKENS - 1) as f64 / tps(r).unwrap_or(1.0);
+    let first_end = sets[0].1.iter().map(|r| end(r)).fold(0.0, f64::max);
+    let mut h = format!(
+        "<figure class=ra aria-label=\"A replay at measured speed: each lane waits as long as its first word took, then writes a {RACE_TOKENS}-token reply at its mean speed.\"><div class=ra-top><div class=ra-clock aria-hidden=true><span class=ra-d>{}</span><small>seconds<br>since the request</small></div>",
+        clock_digits(first_end)
+    );
+    if sets.len() > 1 {
+        h.push_str("<div class=\"ra-sets js\" role=radiogroup aria-label=\"Lanes\">");
+        for (k, (name, _)) in sets.iter().enumerate() {
+            h.push_str(&pill("lanes", &k.to_string(), name, k == 0));
+        }
+        h.push_str("</div>");
+    }
+    let _ = write!(h, "<button class=\"btn solid ra-go js\" type=button><span>Replay</span><i>{ICON_REPLAY}</i></button></div>");
+    for (k, (_, lanes)) in sets.iter().enumerate() {
+        let tend = lanes.iter().map(|r| end(r)).fold(0.0, f64::max);
+        let t = ((tend / 5.0).ceil() * 5.0).max(5.0);
+        let _ = write!(h, "<div class=ra-set data-t={t}{}><ol class=ra-lanes>", if k == 0 { "" } else { " hidden" });
+        for (i, r) in lanes.iter().enumerate() {
+            let (f, e) = (ft(r).unwrap_or(0.0), end(r));
+            let gpu = if many_gpus { format!(" · {}", esc(st(r, "gpu"))) } else { String::new() };
+            let v = tps(r).map_or("–".into(), fmt);
+            let _ = write!(
+                h,
+                "<li class=\"ra-l done{}\" data-ft=\"{f}\" data-tps=\"{}\" style=\"--a:{:.4};--b:{:.4}\"><div class=ra-who><b>{}</b><span class=ra-m>{}{}{gpu}</span></div><div class=ra-out aria-hidden=true><p><span class=ra-tx>{}</span><i class=ra-c></i></p></div><div class=ra-st><div class=ra-f>{}<small>tokens/s</small></div><p class=ra-s>done at {e:.1} s</p></div><div class=ra-tr aria-hidden=true><i class=ra-w></i><i class=ra-r></i></div></li>",
+                if i == 0 { " lead" } else { "" },
+                tps(r).unwrap_or(0.0),
+                f / t,
+                (e - f) / t,
+                esc(st(r, "model")),
+                glyph(st(r, "backend")),
+                esc(&backend_name(st(r, "backend"))),
+                // Only the lanes shown first carry the words; the script writes the others.
+                if k == 0 { RACE_REPLY } else { "" },
+                if st(r, "id") == top_id { figure(&v) } else { v },
+            );
+        }
+        // The ruler under the lanes: a tick a second (every five past a minute), a label every five.
+        let (step, every) = if t <= 60.0 { (1.0, 5.0) } else if t <= 150.0 { (5.0, 10.0) } else { (10.0, 30.0) };
+        let mut d = String::new();
+        let mut s = 0.0;
+        while s <= t + 1e-9 {
+            let _ = write!(d, "M{:.3} 0V{}", s / t * 100.0, if (s / every).fract().abs() < 1e-9 { 12 } else { 5 });
+            s += step;
+        }
+        let mut labels = String::new();
+        let mut s = 0.0;
+        while s <= t + 1e-9 {
+            let _ = write!(labels, "<span style=\"left:{:.3}%\">{s:.0}{}</span>", s / t * 100.0, if s + every > t + 1e-9 { " s" } else { "" });
+            s += every;
+        }
+        let first = lanes.iter().copied().min_by(|a, b| end(a).total_cmp(&end(b))).unwrap_or(lanes[0]);
+        let sum = if lanes.len() == 1 {
+            format!("The reply was done at {tend:.1} s.")
+        } else {
+            format!("First to finish: {} on {}, at {:.1} s. The last lane finished at {tend:.1} s.", esc(st(first, "model")), esc(&engine_prose(st(first, "backend"))), end(first))
+        };
+        let _ = write!(
+            h,
+            "</ol><div class=ra-ax aria-hidden=true><svg viewBox=\"0 0 100 12\" preserveAspectRatio=none><path d=\"{d}\"/></svg><div class=ra-al>{labels}</div><span class=ra-mk style=\"--p:{:.4}\"></span></div><p class=ra-sum>{sum}</p></div>",
+            tend / t
+        );
+    }
+    let _ = write!(h, "<figcaption class=ra-cap>Each lane waits as long as its first word took, then writes a {RACE_TOKENS}-token reply at its measured mean speed, in real time. Every lane writes the same stand-in words; the timings are measured, with a prompt of 2,048 tokens.</figcaption></figure>");
+    h
+}
+
 /// A figure whose decimal point wears the red of a headline's full stop: the site's mark for the
 /// fastest result.
 fn figure(v: &str) -> String {
@@ -352,8 +465,8 @@ fn card(lead: bool, label: &str, big: &str, unit: &str, text: &str, i: usize) ->
     format!("<div class=\"hl rv{}\" style=\"--i:{i}\"><span class=lab>{label}</span><div class=fig>{big}<small>{unit}</small></div><p>{text}</p></div>", if lead { " lead" } else { "" })
 }
 
-/// The facts the board can state from its own rows besides the fastest result, which the dial
-/// already shows: the most output with many users, ROCm against Vulkan on the same machine, and
+/// The facts the board can state from its own rows besides the fastest result, which the
+/// headline and the replay already show: the most output with many users, ROCm against Vulkan on the same machine, and
 /// the result that drew the least power. The first of them leads. Empty when there are none.
 fn highlights(rows: &[Value]) -> String {
     let mut cards: Vec<(bool, String, String, String, String)> = Vec::new();
@@ -420,7 +533,7 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
     h.push_str("</p>");
     match sorted.first().filter(|r| tps(r).is_some()) {
         Some(top) => {
-            let _ = write!(h, "<h1>{} writes {} tokens a second with {}<span class=stop>.</span></h1>{}</header>", esc(st(top, "gpu")), tps(top).map_or("–".into(), fmt), esc(st(top, "model")), dial(&sorted));
+            let _ = write!(h, "<h1>{} writes {} tokens a second with {}<span class=stop>.</span></h1>{}</header>", esc(st(top, "gpu")), tps(top).map_or("–".into(), fmt), esc(st(top, "model")), race(&sorted));
             let facts = highlights(rows);
             if !facts.is_empty() {
                 let _ = write!(h, "<section><h2 class=\"lbl rv\"><span class=lbl-n></span>Highlights</h2>{facts}</section>");
@@ -471,7 +584,7 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
     }
     h.push_str(ADD);
     let _ = write!(h, "<div id=cmp class=\"cmpbar js\" hidden><span id=cmpt role=status></span><a id=cmpgo class=\"btn solid\">Compare<i>{ARROW}</i></a><button type=button id=cmpx>Clear</button></div>");
-    let _ = write!(h, "{}</main><script>{JS_REVEAL}{JS_COMMON}{JS_INDEX}</script></html>", footer("Filters and the compare view need JavaScript; the list and the reports do not.", "data.json"));
+    let _ = write!(h, "{}</main><script>{JS_REVEAL}{JS_COMMON}{JS_INDEX}{JS_RACE}</script></html>", footer("Filters and the compare view need JavaScript; the list and the reports do not.", "data.json"));
     h
 }
 
@@ -690,6 +803,46 @@ td.n,th.n{text-align:right}tr.diff th,tr.diff td{background:var(--tint)}th .badg
 .wrap table,.wrap tr,.wrap th,.wrap td{display:block}.wrap tr:first-child{display:none}.wrap tr{padding:10px 0;box-shadow:inset 0 -1px 0 var(--line)}.wrap th,.wrap td{box-shadow:none;padding:2px 0;text-align:left}.wrap td{display:flex;gap:12px}.wrap td::before{content:attr(data-l);font:500 12px/1.7 var(--mono);color:var(--mute);min-width:16px}
 .cmpbar{flex-wrap:wrap;justify-content:flex-end}.cmpbar span{flex-basis:100%;margin:0 0 4px}}
 @media(max-width:560px){.eyebrow .dt{display:none}}
+.ra{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--g);margin-top:clamp(56px,10vh,120px);animation:rise .9s var(--ex) .17s both}
+.ra-top{grid-column:1/-1;grid-row:1;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--g);row-gap:12px;align-items:end;padding-bottom:20px;box-shadow:inset 0 -1.5px 0 var(--ink)}
+.ra-clock{grid-column:1/span 5;grid-row:1/span 2;display:flex;align-items:baseline;gap:.9rem}
+.ra-d{font:780 clamp(72px,9.2vw,164px)/.78 var(--sans);letter-spacing:-.05em;white-space:nowrap}
+.ra-d b{display:inline-block;width:.6em;text-align:center;font-weight:inherit}.ra-d i{font-style:normal;color:var(--sig);margin:0 -.04em}
+.ra-clock small{font:400 12px/1.4 var(--mono);color:var(--mute)}
+.ra-sets{grid-column:6/-1;grid-row:1;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.ra-go{grid-column:6/-1;grid-row:2;justify-self:end;min-width:9.5rem;justify-content:space-between}.ra-go svg{display:block}
+.ra-set{display:contents}
+.ra-lanes{grid-column:1/-1;grid-row:2}
+.ra-l{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--g);row-gap:12px;align-items:start;padding:20px 0 14px}
+.ra-who{grid-column:1/span 3}.ra-who b{display:block;font-weight:680;font-size:18px;line-height:1.15;letter-spacing:-.02em;overflow-wrap:anywhere}
+.ra-m{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin-top:6px;font:400 12px/1.4 var(--mono);color:var(--ink-2)}
+.ra-out{grid-column:4/span 6;height:calc(3*1.6*13px);overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;font:400 13px/1.6 var(--mono);color:var(--ink-2);-webkit-mask-image:linear-gradient(to bottom,transparent,#000 46%);mask-image:linear-gradient(to bottom,transparent,#000 46%)}
+.ra-out p{white-space:pre-wrap}
+.ra-c{display:inline-block;width:.6em;height:1.1em;margin-left:1px;vertical-align:-.2em;background:var(--ink)}.ra-l.lead .ra-c{background:var(--sig)}
+.ra-l.done .ra-c{opacity:0;transition:opacity .5s var(--e)}
+.ra-st{grid-column:10/-1;text-align:right}
+.ra-f{font:740 clamp(30px,2.7vw,46px)/.86 var(--sans);letter-spacing:-.045em}
+.ra-f small{display:block;margin-top:7px;font:400 11px/1.3 var(--mono);letter-spacing:0;color:var(--mute)}
+.ra-s{margin-top:10px;font:400 12px/1.4 var(--mono);color:var(--ink-2);white-space:nowrap}.ra-l.done .ra-s{color:var(--ink)}.ra-l.lead.done .ra-s{color:var(--sig-d)}
+.ra-tr{grid-column:1/-1;position:relative;height:5px}
+.ra-w{position:absolute;left:0;top:1px;height:3px;width:calc(var(--a)*100%);background:repeating-linear-gradient(90deg,var(--ink) 0 1.5px,transparent 1.5px 5px);transform-origin:0 50%}
+.ra-r{position:absolute;top:0;height:5px;left:calc(var(--a)*100%);width:calc(var(--b)*100%);background:var(--ink);transform-origin:0 50%}.ra-l.lead .ra-r{background:var(--sig)}
+.ra-ax{grid-column:1/-1;grid-row:3;position:relative;height:38px;margin-top:30px;container-type:inline-size}
+.ra-ax::before{content:"";position:absolute;left:0;right:0;top:0;height:1.5px;background:var(--ink)}
+.ra-ax svg{position:absolute;left:0;top:0;width:100%;height:12px;overflow:visible}.ra-ax path{fill:none;stroke:var(--ink);stroke-width:1;vector-effect:non-scaling-stroke}
+.ra-al span{position:absolute;top:19px;transform:translateX(-50%);font:400 11px/1 var(--mono);color:var(--mute);white-space:nowrap}.ra-al span:first-child{transform:none}.ra-al span:last-child{transform:translateX(-100%)}
+.ra-mk{position:absolute;left:0;bottom:calc(100% + 3px);width:0;height:11px;transform:translateX(calc(var(--p,0)*100cqw))}
+.ra-mk::before{content:"";position:absolute;left:-6px;top:0;width:12px;height:11px;background:var(--sig);clip-path:polygon(0 0,100% 0,50% 100%)}
+.ra-cap{grid-column:1/span 6;grid-row:4;margin-top:6px;font:400 12px/1.6 var(--mono);color:var(--mute);max-width:62ch}
+.ra-sum{grid-column:8/-1;grid-row:4;margin-top:6px;font-size:16px;line-height:1.5;transition:opacity .5s var(--e),translate .7s var(--ex)}
+.ra.live .ra-sum{opacity:0;translate:0 8px}
+@keyframes blink{50%{opacity:0}}
+@media(prefers-reduced-motion:no-preference){.ra-l.wait .ra-c{animation:blink 1.06s steps(1) infinite}}
+@media(max-width:767px){.ra-top{grid-template-columns:minmax(0,1fr) auto;row-gap:16px}.ra-clock{grid-column:1;grid-row:1;flex-direction:column;align-items:flex-start;gap:8px}.ra-d{font-size:76px}
+.ra-go{grid-column:2;grid-row:1;align-self:end;min-width:0}
+.ra-sets{grid-column:1/-1;grid-row:2;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;scrollbar-width:none;margin-inline:calc(-1*var(--m));padding-inline:var(--m)}.ra-sets::-webkit-scrollbar{display:none}.ra-sets .pill{flex:none}
+.ra-l{grid-template-columns:minmax(0,1fr) auto;row-gap:10px;padding:18px 0 12px}.ra-who{grid-column:1}.ra-st{grid-column:2;grid-row:1}.ra-out{grid-column:1/-1;height:calc(3*1.6*12px);font-size:12px}.ra-f{font-size:30px}
+.ra-cap,.ra-sum{grid-column:1/-1}.ra-sum{grid-row:4}.ra-cap{grid-row:5;margin-top:14px}}
 "##;
 
 /// The landing page: the statement, then one entry for each section, laid out as lapla.si lists
@@ -838,6 +991,57 @@ window.addEventListener('hashchange',function(){if(location.hash.indexOf('=')>=0
 load();apply(false);picked();
 })();"##;
 
+/// The replay at the top of the board. It plays once the lanes are in view, pauses while they are
+/// out of view or the tab is hidden, and replays on request. The words come from the first lane,
+/// cut into pieces the size of a token as the test of `RACE_REPLY` does.
+const JS_RACE: &str = r##"(function(){
+var fg=d.querySelector('.ra');if(!fg)return;
+d.documentElement.classList.add('js');
+var sets=q(fg,'.ra-set'),dial=fg.querySelector('.ra-d'),go=fg.querySelector('.ra-go'),pills=q(fg,'.ra-sets input'),N=256,TOK=[];
+var still=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches||!window.requestAnimationFrame;
+var src=fg.querySelector('.ra-tx');
+((src&&src.textContent)||'').replace(/\s?[A-Za-z]+|\s?\d|\s?[^\sA-Za-z\d]/g,function(m){var sp=m.charAt(0)===' '?' ':'',w=sp?m.slice(1):m,i,k,n;
+if(/^[A-Za-z]{7,}$/.test(w)){k=Math.ceil(w.length/5);n=Math.ceil(w.length/k);for(i=0;i<w.length;i+=n)TOK.push((i?'':sp)+w.slice(i,i+n))}else TOK.push(m);return m});
+var ICON={Play:'<svg width=12 height=12 viewBox="0 0 12 12" aria-hidden=true><path fill=currentColor d="M2.5 1.2v9.6L10.6 6z"/></svg>',
+Pause:'<svg width=12 height=12 viewBox="0 0 12 12" aria-hidden=true><path fill=currentColor d="M2.2 1.2h2.8v9.6H2.2zM7 1.2h2.8v9.6H7z"/></svg>',
+Replay:go.lastElementChild.innerHTML};
+var lanes=[],T=1,Tend=0,mk=null,acc=0,t0=0,raf=0,run=false,done=false,auto=false,shown='';
+function label(s){go.firstElementChild.textContent=s;go.lastElementChild.innerHTML=ICON[s==='Resume'?'Play':s]}
+function clock(t){var s=t.toFixed(1);if(s===shown)return;shown=s;dial.innerHTML=s.split('').map(function(c){return c==='.'?'<i>.</i>':'<b>'+c+'</b>'}).join('')}
+function use(k){sets.forEach(function(s,i){s.hidden=i!==k});var c=sets[k];T=+c.getAttribute('data-t');mk=c.querySelector('.ra-mk');
+lanes=q(c,'.ra-l').map(function(e){var ft=+e.getAttribute('data-ft'),v=+e.getAttribute('data-tps');return{e:e,ft:ft,v:v,end:ft+(N-1)/v,tx:e.querySelector('.ra-tx'),w:e.querySelector('.ra-w'),r:e.querySelector('.ra-r'),s:e.querySelector('.ra-s'),n:-1,say:''}});
+Tend=Math.max.apply(null,lanes.map(function(l){return l.end}))}
+function render(t,idle){clock(t);lanes.forEach(function(l){var n=t<l.ft?0:Math.min(N,Math.floor((t-l.ft)*l.v)+1),say;
+if(n!==l.n){l.tx.textContent=TOK.slice(0,n).join('');l.n=n}
+l.w.style.transform='scaleX('+(l.ft>0?Math.min(1,t/l.ft):1).toFixed(4)+')';
+l.r.style.transform='scaleX('+(t<=l.ft?0:Math.min(1,(t-l.ft)/(l.end-l.ft))).toFixed(4)+')';
+say=idle?'first word after '+l.ft.toFixed(2)+' s':t<l.ft?'reading the prompt':n<N?'writing · '+n+' of '+N:'done at '+l.end.toFixed(1)+' s';
+if(say!==l.say){l.s.textContent=say;l.say=say;l.e.classList.toggle('wait',!idle&&t<l.ft);l.e.classList.toggle('done',n>=N)}});
+if(mk)mk.style.setProperty('--p',(Math.min(t,T)/T).toFixed(4))}
+function frame(now){var t=Math.min(acc+(now-t0)/1000,Tend);render(t);
+if(t>=Tend){run=false;done=true;raf=0;label('Replay');fg.classList.remove('live');return}raf=requestAnimationFrame(frame)}
+function play(){if(done){acc=0;done=false}fg.classList.add('live');run=true;auto=false;t0=performance.now();label('Pause');cancelAnimationFrame(raf);raf=requestAnimationFrame(frame)}
+function pause(){if(!run)return;acc+=(performance.now()-t0)/1000;run=false;cancelAnimationFrame(raf);raf=0;label('Resume')}
+function stop(){if(raf)cancelAnimationFrame(raf);raf=0;acc=0;run=false;done=false;auto=false}
+go.addEventListener('click',function(){if(run)pause();else play()});
+pills.forEach(function(p){p.addEventListener('change',function(){var k=+p.value,old=fg.querySelector('.ra-set:not([hidden]) .ra-lanes'),a;stop();
+function swap(){use(k);if(still){render(Tend);done=true;fg.classList.remove('live');label('Replay');return}
+render(0,true);fg.classList.add('live');label('Play');var c=sets[k].querySelector('.ra-lanes');
+if(c.animate)c.animate([{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'none'}],{duration:420,easing:'cubic-bezier(.16,1,.3,1)'});setTimeout(function(){if(!run&&!done&&!acc)play()},380)}
+if(still||!old||!old.animate){swap();return}
+a=old.animate([{opacity:1},{opacity:0}],{duration:160,easing:'cubic-bezier(.4,0,1,1)',fill:'forwards'});
+a.onfinish=function(){swap();a.cancel()}})});
+d.addEventListener('visibilitychange',function(){if(d.hidden&&run){pause();auto=true}else if(!d.hidden&&auto)play()});
+use(0);
+if(still){done=true;return}
+render(0,true);fg.classList.add('live');label('Play');
+if(!('IntersectionObserver' in window)){setTimeout(play,600);return}
+var seen=false;new IntersectionObserver(function(es){var v=es[0].isIntersecting;
+if(v&&!seen){seen=true;setTimeout(function(){if(!run&&!done&&!acc)play()},600)}
+else if(!v&&run){pause();auto=true}else if(v&&auto)play()},{threshold:.25}).observe(fg);
+})();
+"##;
+
 const JS_COMPARE: &str = r##"(function(){
 var src=d.getElementById('arena-data'),out=d.getElementById('out'),pm=d.getElementById('pm'),pl=d.getElementById('pl'),ph=d.getElementById('ph');if(!src||!out)return;
 var rows=[];try{rows=JSON.parse(src.textContent).rows||[]}catch(e){}
@@ -926,3 +1130,49 @@ d.getElementById('pick').addEventListener('submit',function(e){e.preventDefault(
 window.addEventListener('hashchange',start);
 start();
 })();"##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_replay_writes_a_whole_reply_and_names_who_finished_first() {
+        // The page's cut: a word with the space before it, a digit or a mark; a word of seven
+        // letters or more is split into pieces of at most five.
+        let b = RACE_REPLY.as_bytes();
+        let (mut i, mut n) = (0, 0);
+        while i < b.len() {
+            if b[i] == b' ' {
+                i += 1;
+            }
+            if i < b.len() && b[i].is_ascii_alphabetic() {
+                let w = i;
+                while i < b.len() && b[i].is_ascii_alphabetic() {
+                    i += 1;
+                }
+                let len = i - w;
+                n += if len >= 7 { len.div_ceil(len.div_ceil(len.div_ceil(5))) } else { 1 };
+            } else if i < b.len() {
+                i += 1;
+                n += 1;
+            }
+        }
+        assert_eq!(n, RACE_TOKENS);
+        assert!(JS_RACE.contains(&format!("N={RACE_TOKENS},")));
+
+        let r = |id: &str, model: &str, backend: &str, tps: f64, ft: f64| json!({"id": id, "model": model, "backend": backend, "gpu": "Radeon <X>", "tokens_per_second": tps, "first_token_seconds": ft});
+        let rows = [r("a", "big", "vulkan", 10.81, 8.2), r("b", "big", "rocm", 10.79, 7.05), r("c", "small", "rocm", 40.0, 1.7), r("d", "none", "rocm", 30.0, f64::NAN)];
+        let mut sorted: Vec<&Value> = rows.iter().collect();
+        sorted.sort_by(by_speed);
+        let h = race(&sorted);
+        // Two lanes first (one per model; the result without a first-word time is left out), then
+        // the larger model's two engines, where ROCm finishes first for starting sooner.
+        assert_eq!(h.matches("class=ra-set ").count(), 2);
+        assert!(h.contains("First to finish: small on llama.cpp with ROCm, at 8.1 s. The last lane finished at 31.8 s."), "{h}");
+        assert!(h.contains("First to finish: big on llama.cpp with ROCm, at 30.7 s."), "{h}");
+        assert!(h.contains("<span>Each model&#39;s fastest</span>") && h.contains("value=\"1\"><span>big</span>"));
+        assert!(h.contains(RACE_REPLY) && h.matches(RACE_REPLY).count() == 2, "only the lanes shown first carry the words");
+        assert!(!h.contains("Radeon <X>") && !h.contains("Radeon &lt;X&gt;"), "one GPU: lanes do not repeat it");
+        assert_eq!(race(&[]), "");
+    }
+}
