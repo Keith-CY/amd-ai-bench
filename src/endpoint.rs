@@ -753,6 +753,9 @@ mod tests {
                     let prompt = req["messages"][0]["content"].as_str().unwrap();
                     let (input, n) = (prompt.split_whitespace().count() * 3 / 2 + 9, req["max_tokens"].as_u64().unwrap());
                     s.write_all(b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\n\r\n").unwrap();
+                    // Every prompt takes the same time to read. Long enough that a send which the
+                    // machine happens to delay is not taken for a later one being reused.
+                    std::thread::sleep(Duration::from_millis(10));
                     for _ in 0..n {
                         s.write_all(format!("data: {}\n\n", json!({"choices": [{"delta": {"content": "x"}}]})).as_bytes()).unwrap();
                         s.flush().unwrap();
