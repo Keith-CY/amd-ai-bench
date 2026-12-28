@@ -489,12 +489,12 @@ mod tests {
         assert_eq!(build(&input, &output).unwrap().0, 1);
         let landing = fs::read_to_string(output.join("index.html")).unwrap();
         assert!(landing.contains("<title>Lapla Arena</title>") && landing.contains("href=\"amd/index.html\"") && landing.contains("40.0"));
-        assert!(landing.contains("url(amd/fonts/sora.woff2)") && output.join("amd/fonts/sora.woff2").is_file());
+        assert!(landing.contains("url(amd/fonts/schibsted-grotesk.woff2)") && output.join("amd/fonts/schibsted-grotesk.woff2").is_file());
         let board = fs::read_to_string(output.join("amd/index.html")).unwrap();
-        assert!(board.contains("href=\"../index.html\"") && board.contains("url(fonts/sora.woff2)"), "the board leads back to the landing page");
+        assert!(board.contains("href=\"../index.html\"") && board.contains("url(fonts/schibsted-grotesk.woff2)"), "the board leads back to the landing page");
         let page = fs::read_dir(output.join("amd/runs")).unwrap().next().unwrap().unwrap().file_name().into_string().unwrap();
         let report = fs::read_to_string(output.join("amd/runs").join(&page)).unwrap();
-        assert!(report.contains("url(../fonts/sora.woff2)") && report.contains("href=\"../compare.html\"") && !report.contains("<script"));
+        assert!(report.contains("url(../fonts/schibsted-grotesk.woff2)") && report.contains("href=\"../compare.html\"") && !report.contains("<script"));
         for (old, new) in [("machines.html", "amd/machines.html"), ("compare.html", "amd/compare.html"), ("interference/index.html", "../amd/interference/"), (&format!("runs/{page}"), &format!("../amd/runs/{page}"))] {
             let html = fs::read_to_string(output.join(old)).unwrap();
             assert!(html.contains(&format!("url={new}\"")) && html.contains(&format!("location.replace(\"{new}\"+location.hash)")), "{old}");
