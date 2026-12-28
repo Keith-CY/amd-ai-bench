@@ -128,7 +128,7 @@ code{{font:400 max(11px,.86em) var(--mono);background:var(--tint);padding:1px 5p
 .hd-end{{grid-column:10/-1;display:flex;justify-content:flex-end;font-size:15px;font-weight:500}}
 .hd-cta{{display:inline-flex;align-items:center;gap:.35rem;padding-bottom:2px;background:linear-gradient(var(--ink),var(--ink)) 0 100%/100% 1.5px no-repeat;white-space:nowrap;transition:color 140ms var(--e)}}
 main{{counter-reset:sec;max-width:var(--max);margin:0 auto;padding:0 var(--m)}}
-.top{{padding-top:clamp(2.4rem,9vh,5.5rem)}}
+.top{{padding-top:clamp(1.6rem,9vh,5.5rem)}}
 .eyebrow{{font:400 12px/1.45 var(--mono);color:var(--sig-d);animation:rise .8s var(--ex) both}}
 .stop{{color:var(--sig)}}
 h1{{font-weight:760;font-size:clamp(36px,5.4vw,88px);letter-spacing:-.052em;line-height:.92;max-width:17ch;margin:1.1rem 0 0 -.03em;text-wrap:balance;animation:rise .9s var(--ex) .06s both}}
@@ -219,7 +219,7 @@ details{{margin-top:22px}}summary{{display:inline-flex;align-items:center;min-he
  ["NPU writing, GPU beside it", "72%", pct(kept[('npu','write_tps')]), "with the power term added"],
  ["NPU writing, GPU reading half the time", "92%", "90%", "power term, a point not used to draw the curve"],
  ["NPU writing, GPU reading all the time", "75%", "69%", "power term, a point not used to draw the curve"]])}</div></div>
-<p class=note>The working model: what the NPU keeps is a power term times a memory term, and a processor term more when it reads a prompt. For the GPU the memory term does most of the work. The 72% row is not an independent test: the power term at full load and the two engines together are the same condition measured twice.</p>
+<p class=note>The working model: what the NPU keeps is a power term times a memory term, times a processor term as well when it is reading a prompt. For the GPU the memory term does most of the work. The 72% row is not an independent test: the power term at full load and the two engines together are the same condition measured twice.</p>
 </section>
 
 <section>
@@ -240,7 +240,7 @@ details{{margin-top:22px}}summary{{display:inline-flex;align-items:center;min-he
 <li><b>Power or GPU share.</b> In these runs package power and the share of time the GPU is busy rise together. The "power term" may be a "GPU busy" term. Telling them apart needs a way to limit power directly.</li>
 <li><b>Heat is mixed in.</b> The machine warmed through every run and no point waited for it to cool.</li>
 <li><b>One reset.</b> On the first attempt the machine reset without a log entry while the GPU was busy half the time beside the NPU. The second attempt passed the same step. The cause is unknown.</li>
-<li><b>Small sample.</b> Two or three requests a point, one machine, Vulkan only. The GPU as the one being watched beside a part-time NPU, and ROCm, were not run.</li>
+<li><b>Small sample.</b> Two or three requests a point, one machine, Vulkan only. Two cases were not run: the GPU measured beside an NPU that is busy only part of the time, and ROCm.</li>
 </ul>
 </section>
 
