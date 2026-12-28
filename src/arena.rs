@@ -191,7 +191,10 @@ fn facts(doc: &Value, c: &Value) -> Value {
     let join = |parts: &[Option<String>]| Some(parts.iter().flatten().cloned().collect::<Vec<_>>().join(" · ")).filter(|t| !t.is_empty());
     let gib = |v: &Value| v.as_f64().map(|b| format!("{:.1} GiB", b / (1u64 << 30) as f64));
     let list = |v: &Value| Some(v.as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).filter(|t| !t.is_empty());
-    let caveats: Vec<&str> = e["fused_ops"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter(|m| m.contains("disabled") || m.contains("device CPU")).collect();
+    let mut caveats: Vec<String> = e["fused_ops"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter(|m| m.contains("disabled") || m.contains("device CPU")).map(str::to_string).collect();
+    if let Some((_, why)) = crate::score::failed_eight(c) {
+        caveats.push(why);
+    }
     json!({
         "system": join(&[s(&sys["vendor"]), s(&sys["product"])]).map(|t| t.replace(" · ", " ")),
         "bios": join(&[s(&sys["bios_version"]), s(&sys["bios_date"])]),

@@ -671,6 +671,9 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
         cell["efficiency"] = sensors::efficiency(&samples, (from, to), tokens, cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64());
     }
     cell["score"] = json!(crate::score::cell(&cell));
+    if let Some((_, why)) = crate::score::failed_eight(&cell) {
+        cell["score_note"] = json!(why);
+    }
     match outcome {
         Ok(()) => cell["status"] = json!("complete"),
         Err(e) => {

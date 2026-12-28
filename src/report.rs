@@ -353,7 +353,7 @@ pub fn render(doc: &Value) -> String {
         h.push_str(&table(&["Model", "Backend", "Score", "Tokens/s", "First token, s", "Peak VRAM, GiB", "Power, W", "Tokens/s per watt", "Joules per token"], &glance, 2));
         let _ = write!(
             h,
-            "<p class=sub>Score: 100 is a Radeon 8050S running Qwen3-8B Q4 on ROCm ({} tokens/s generated, {} prompt tokens/s read, {} tokens/s with eight users); it is the geometric mean of those three speeds against that machine, over the ones measured. Compare scores of the same model. Power is what the chip reports for the whole package during the one-user test, not outlet power; joules per token counts the time spent reading prompts too.</p></div>",
+            "<p class=sub>Score: 100 is a Radeon 8050S running Qwen3-8B Q4 on ROCm ({} tokens/s generated, {} prompt tokens/s read, {} tokens/s with eight users); it is the geometric mean of those three speeds against that machine, over the ones measured. Eight users that failed count as half the most served to fewer users. Compare scores of the same model. Power is what the chip reports for the whole package during the one-user test, not outlet power; joules per token counts the time spent reading prompts too.</p></div>",
             crate::score::REFERENCE_GENERATE,
             crate::score::REFERENCE_READ,
             crate::score::REFERENCE_EIGHT_USERS

@@ -503,6 +503,9 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
         cell["efficiency"] = sensors::efficiency(&samples, (from, to), tokens, cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64());
     }
     cell["score"] = json!(score::cell(&cell));
+    if let Some((_, why)) = score::failed_eight(&cell) {
+        cell["score_note"] = json!(why);
+    }
     match outcome {
         Ok(()) => cell["status"] = json!("complete"),
         Err(e) => {
