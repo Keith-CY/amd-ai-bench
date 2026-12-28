@@ -45,8 +45,10 @@ jobs:
           persist-credentials: false
       - run: cargo build --release --locked --manifest-path tool/Cargo.toml
       - run: cargo run --release --locked --manifest-path tool/Cargo.toml -- arena data/submissions site --strict
+      # The board and its lab pages sit in site/amd/, below the landing page. A tool from before
+      # that move writes the board at the top, and the lab pages go beside it.
       # -n: a lab page never replaces a file the arena wrote.
-      - run: cp -Rn lab/site/. site/
+      - run: if [ -d site/amd ]; then cp -Rn lab/site/. site/amd/; else cp -Rn lab/site/. site/; fi
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:

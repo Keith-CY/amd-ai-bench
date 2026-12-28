@@ -1,6 +1,6 @@
-# Radeon Arena data
+# Lapla Arena data: AMD
 
-This branch holds the results shown on the Radeon Arena site and the workflow that builds it. The tool lives on the `main` branch.
+This branch holds the results shown in the AMD section of Lapla Arena, https://arena.lapla.si/amd/, and the workflow that builds the site. The tool lives on the `main` branch.
 
 ## Add a result
 
