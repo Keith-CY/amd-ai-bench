@@ -349,24 +349,18 @@ fn figure(v: &str) -> String {
 }
 
 fn card(lead: bool, label: &str, big: &str, unit: &str, text: &str, i: usize) -> String {
-    let big = if lead { figure(big) } else { big.to_string() };
     format!("<div class=\"hl rv{}\" style=\"--i:{i}\"><span class=lab>{label}</span><div class=fig>{big}<small>{unit}</small></div><p>{text}</p></div>", if lead { " lead" } else { "" })
 }
 
-/// The facts the board can state from its own rows: the fastest result, the one that drew the
-/// least power, the most output with many users, and ROCm against Vulkan on the same machine.
-fn highlights(rows: &[Value], top: &Value) -> String {
+/// The facts the board can state from its own rows besides the fastest result, which the dial
+/// already shows: the most output with many users, ROCm against Vulkan on the same machine, and
+/// the result that drew the least power. The first of them leads. Empty when there are none.
+fn highlights(rows: &[Value]) -> String {
     let mut cards: Vec<(bool, String, String, String, String)> = Vec::new();
     let mark = |r: &Value| format!("{}{}", glyph(st(r, "backend")), esc(&backend_name(st(r, "backend"))));
-    cards.push((
-        true,
-        format!("{} · fastest", mark(top)),
-        tps(top).map_or("–".into(), fmt),
-        "tokens/s".into(),
-        format!("{}, one user, 2,048 tokens in and 256 out.{}", esc(st(top, "model")), top["first_token_seconds"].as_f64().map_or(String::new(), |t| format!(" First word after {} s.", fmt(t)))),
-    ));
+    let mut power = None;
     if let Some((r, w)) = rows.iter().filter_map(|r| Some((r, r["mean_power_w"].as_f64()?))).min_by(|a, b| a.1.total_cmp(&b.1)) {
-        cards.push((false, format!("{} · least power", mark(r)), format!("{w:.0}"), "watts".into(), format!("{} at {} tokens/s. Package power as the chip reports it, not at the outlet.", esc(st(r, "model")), tps(r).map_or("–".into(), fmt))));
+        power = Some((false, format!("{} · least power", mark(r)), format!("{w:.0}"), "watts".into(), format!("{} at {} tokens/s. Package power as the chip reports it, not at the outlet.", esc(st(r, "model")), tps(r).map_or("–".into(), fmt))));
     }
     if let Some((r, p)) = rows.iter().filter_map(|r| Some((r, r["peak_total_tokens_per_second"].as_f64()?))).max_by(|a, b| a.1.total_cmp(&b.1)) {
         cards.push((false, format!("{} · many users", mark(r)), fmt(p), "tokens/s in total".into(), format!("{} serving {} users at once.", esc(st(r, "model")), esc(r["peak_total_clients"].as_str().unwrap_or("several")))));
@@ -391,6 +385,11 @@ fn highlights(rows: &[Value], top: &Value) -> String {
         let rest = if both.len() == 1 { "Same machine, same model, same engine.".to_string() } else { format!("Of {} measured on both, Vulkan is faster on {v} and ROCm on {r}.", plural(both.len(), "model")) };
         cards.push((false, "ROCm or Vulkan".into(), format!("{:.0}%", gap(p) * 100.0), format!("faster on {winner}"), format!("{}: {} against {} tokens/s. {rest}", esc(p.0), fmt(hi), fmt(lo))));
     }
+    cards.extend(power);
+    if cards.is_empty() {
+        return String::new();
+    }
+    cards[0].0 = true;
     let mut h = String::from("<div class=hls>");
     for (i, (lead, label, big, unit, text)) in cards.iter().enumerate() {
         h.push_str(&card(*lead, label, big, unit, text, i));
@@ -422,7 +421,10 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
     match sorted.first().filter(|r| tps(r).is_some()) {
         Some(top) => {
             let _ = write!(h, "<h1>{} writes {} tokens a second with {}<span class=stop>.</span></h1>{}</header>", esc(st(top, "gpu")), tps(top).map_or("–".into(), fmt), esc(st(top, "model")), dial(&sorted));
-            let _ = write!(h, "<section><h2 class=\"lbl rv\"><span class=lbl-n></span>Highlights</h2>{}</section>", highlights(rows, top));
+            let facts = highlights(rows);
+            if !facts.is_empty() {
+                let _ = write!(h, "<section><h2 class=\"lbl rv\"><span class=lbl-n></span>Highlights</h2>{facts}</section>");
+            }
         }
         None => h.push_str("<h1>No results yet<span class=stop>.</span></h1></header>"),
     }
