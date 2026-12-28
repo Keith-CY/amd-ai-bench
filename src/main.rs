@@ -464,6 +464,11 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
                         say!("  {tag} {level} client(s): {:.1} tokens/s in total", agg.output_token_throughput.unwrap_or(0.0));
                         best = best.max(agg.output_token_throughput.unwrap_or(0.0));
                         ui::sub(&row, &format!("{:.1}", agg.output_token_throughput.unwrap_or(0.0)));
+                        if let Some(o) = load::outcome(&rows).as_object() {
+                            for (k, v) in o {
+                                entry[k] = v.clone();
+                            }
+                        }
                         entry["aggregate"] = serde_json::to_value(&agg)?;
                         entry["interactive_good_fraction"] = json!(metrics::good_fraction(&refs, &metrics::standard()));
                         records.extend(rows.into_iter().map(|mut r| {

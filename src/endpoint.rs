@@ -613,7 +613,10 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
                 crate::say!("  {tag} {level} client(s): {:.1} tokens/s in total", agg.output_token_throughput.unwrap_or(0.0));
                 best = best.max(agg.output_token_throughput.unwrap_or(0.0));
                 crate::ui::sub(&row, &format!("{:.1}", agg.output_token_throughput.unwrap_or(0.0)));
-                levels.insert(level.to_string(), json!({"status": "complete", "aggregate": agg, "interactive_good_fraction": metrics::good_fraction(&refs, &metrics::standard())}));
+                let mut entry = load::outcome(&rows);
+                entry["aggregate"] = serde_json::to_value(&agg).unwrap_or(Value::Null);
+                entry["interactive_good_fraction"] = json!(metrics::good_fraction(&refs, &metrics::standard()));
+                levels.insert(level.to_string(), entry);
                 records.extend(rows.into_iter().map(|mut r| {
                     r.tier = Some(format!("{inp}/{out}"));
                     r.cell = Some(label.clone());
