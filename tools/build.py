@@ -7,13 +7,13 @@ P = json.load(open(f"{D}/interference/2026-12-24/pair-and-bubbles.json"))
 U = json.load(open(f"{D}/interference/2026-12-24/gpu-duty.json"))
 PH = json.load(open(f"{D}/phases/2026-12-23/phases.json"))
 by = {r["label"]: r for r in P}
-INK, SIG, MUTE, GRID = "#f4f1ea", "#ffb224", "#8d8a83", "rgb(255 255 255/.09)"
+INK, SIG, MUTE, GRID, PAPER = "#0b0b0b", "#ee3b17", "#6f6f6f", "rgb(11 11 11/.09)", "#fff"
 e = html.escape
 
 def mark(kind, x, y, colour, hollow=False, title=""):
-    fill = "#0c0c0c" if hollow else colour
+    fill = PAPER if hollow else colour
     shape = {"gpu": f'<path d="M{x} {y-6.5} {x+6.5} {y} {x} {y+6.5} {x-6.5} {y}z"', "npu": f'<path d="M{x} {y-6.5} {x+6.5} {y+5} {x-6.5} {y+5}z"'}[kind]
-    return f'{shape} fill="{fill}" stroke="{colour if hollow else "#0c0c0c"}" stroke-width="2"><title>{e(title)}</title></path>'
+    return f'{shape} fill="{fill}" stroke="{colour if hollow else PAPER}" stroke-width="2"><title>{e(title)}</title></path>'
 
 def frame(w, h, l, r, t, b, xs, ys, xlab, ylab, xt, yt):
     """Axes. xs/ys map a value to a pixel; xt/yt are (value, label) ticks."""
@@ -100,62 +100,79 @@ phase_table = table(["Channel", "Phase", "Seconds", "GPU busy, %", "Package powe
     for c in PH["cells"] for k, name in (("load", "Loading the model"), ("read_prompt", "Reading prompts"), ("write_reply", "Writing replies"))], num_from=2)
 
 REPO = "https://github.com/Keith-CY/amd-ai-bench/tree/lab-data"
-page = f"""<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'"><meta name=viewport content="width=device-width,initial-scale=1"><meta name=color-scheme content=dark><title>GPU and NPU together · Lab · AMD · Lapla Arena</title><style>
-@font-face{{font-family:Sora;src:url(../fonts/sora.woff2) format("woff2");font-weight:100 800;font-display:swap}}
-@font-face{{font-family:"Martian Mono";src:url(../fonts/martian-mono.woff2) format("woff2");font-weight:100 800;font-display:swap}}
+LOGO = '<path fill="currentColor" d="M0 0h16v100h-16ZM0 84h68v16h-68ZM84 -7L130 100L38 100ZM62.29 84L105.71 84L84 33.51ZM143 0h16v100h-16ZM143 0H174A29 29 0 0 1 174 58H143ZM159 16V42H174A13 13 0 0 0 174 16ZM219 0h16v100h-16ZM219 84h68v16h-68ZM303 -7L349 100L257 100ZM281.29 84L324.71 84L303 33.51Z"/><path fill="none" stroke="currentColor" stroke-width="16" d="M451 8H418A21 21 0 0 0 418 50H422A21 21 0 0 1 422 92H389"/><path fill="currentColor" d="M465 0h16v100h-16Z"/>'
+ARROW = '<svg viewBox="0 0 16 16" width=12 height=12 fill=none stroke=currentColor stroke-width=1.3 stroke-linecap=round stroke-linejoin=round aria-hidden=true><path d="M4.5 11.5l7-7M6 4.5h5.5V10"/></svg>'
+page = f"""<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'"><meta name=viewport content="width=device-width,initial-scale=1"><meta name=color-scheme content=light><title>GPU and NPU together · Lab · AMD · Lapla Arena</title><style>
+@font-face{{font-family:"Schibsted Grotesk";src:url(../fonts/schibsted-grotesk.woff2) format("woff2");font-weight:400 900;font-display:swap}}
+@font-face{{font-family:"IBM Plex Mono";src:url(../fonts/ibm-plex-mono-400.woff2) format("woff2");font-weight:400;font-display:swap}}
+@font-face{{font-family:"IBM Plex Mono";src:url(../fonts/ibm-plex-mono-500.woff2) format("woff2");font-weight:500;font-display:swap}}
 *,*::before,*::after{{box-sizing:border-box}}
-:root{{--bg:#050505;--core:#0c0c0c;--ink:#f4f1ea;--mute:#8d8a83;--sig:#ffb224;--shell:rgb(255 255 255/.045);--ring:rgb(255 255 255/.07);--e:cubic-bezier(.32,.72,0,1);--m:clamp(16px,4vw,64px);--mono:"Martian Mono",ui-monospace,monospace;color-scheme:dark}}
-html{{-webkit-text-size-adjust:100%}}
-body{{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Sora,ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}}
-body::before{{content:"";position:fixed;inset:0;background:radial-gradient(60vw 50vh at 78% -8%,rgb(255 178 36/.16),transparent 70%),radial-gradient(50vw 50vh at 0% 100%,rgb(255 120 40/.07),transparent 70%);pointer-events:none}}
+:root{{--paper:#fff;--ink:#0b0b0b;--ink-2:#3b3b3b;--mute:#6f6f6f;--line:rgb(11 11 11/.13);--tint:#f2f2f0;--sig:#ee3b17;--sig-d:#c42d0b;--sans:"Schibsted Grotesk",ui-sans-serif,system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;--m:clamp(16px,3.34vw,48px);--g:clamp(12px,1.67vw,24px);--max:1920px;--sec:clamp(5rem,11vh,7.6rem);--e:cubic-bezier(.23,1,.32,1);--ex:cubic-bezier(.16,1,.3,1);color-scheme:light}}
+html{{-webkit-text-size-adjust:100%;background:var(--paper)}}
+body{{position:relative;margin:0;background:var(--paper);color:var(--ink);font:17px/1.5 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip}}
 h1,h2,h3,p,ul,ol{{margin:0}}ul,ol{{padding:0;list-style:none}}
-a{{color:inherit;text-underline-offset:3px;text-decoration-color:rgb(244 241 234/.35)}}a:hover{{text-decoration-color:currentColor}}
+a{{color:inherit;text-decoration:none}}
+::selection{{background:rgb(238 59 23/.2)}}
 :focus-visible{{outline:2px solid var(--sig);outline-offset:3px}}
-code{{font:500 max(11px,.84em) var(--mono);background:rgb(255 255 255/.07);padding:2px 6px;border-radius:6px;overflow-wrap:anywhere}}
-.mono{{font:500 11px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase}}
-.nav{{position:fixed;z-index:10;top:22px;left:50%;transform:translateX(-50%);display:flex;gap:2px;align-items:center;padding:6px;border-radius:999px;background:rgb(20 20 20/.6);-webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 1px rgb(255 255 255/.08);max-width:calc(100vw - 16px)}}
-.nav a{{display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;font-size:13px;color:var(--mute);white-space:nowrap;text-decoration:none;transition:color .4s var(--e),background .4s var(--e),transform .4s var(--e)}}
-.nav a:hover,.nav a[aria-current]{{color:var(--ink);background:rgb(255 255 255/.07)}}
-.nav a:active{{transform:scale(.97)}}
-.nav .brand{{display:inline-flex;align-items:center;gap:10px;font-weight:700;font-size:15px;color:var(--ink);letter-spacing:-.01em;padding:0 10px 0 16px}}.nav .brand:hover{{background:none}}.nav .sec{{font:500 11px/1 var(--mono);letter-spacing:.1em;padding:6px 9px;border-radius:99px;background:rgb(255 178 36/.14);color:var(--sig)}}
-.nav .cta,.nav .cta:hover{{background:var(--sig);color:#1a1200;font-weight:600}}
-main{{position:relative;max-width:1180px;margin:0 auto;padding:0 var(--m) 120px}}
-.top{{padding:150px 0 0}}
-.tag{{display:inline-block;padding:7px 14px;border-radius:999px;background:rgb(255 255 255/.06);color:var(--mute);animation:rise .9s var(--e) both}}
-h1{{font-weight:300;font-size:clamp(30px,4.4vw,64px);letter-spacing:-.035em;line-height:1.08;max-width:22ch;margin-top:26px;animation:rise .9s var(--e) .08s both}}h1 b{{font-weight:700;color:var(--sig)}}
-h2{{font-weight:300;font-size:clamp(26px,3.2vw,44px);letter-spacing:-.035em;line-height:1.1;max-width:26ch}}
-h3{{font-weight:600;font-size:18px;letter-spacing:-.01em}}
-.note{{color:var(--mute);font-size:15px;max-width:70ch;margin-top:14px}}.lede{{font-size:18px;color:var(--ink);max-width:62ch;margin-top:26px;animation:rise .9s var(--e) .16s both}}
-section{{padding-top:clamp(72px,11vh,130px)}}
-.pair{{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:44px}}
-.shell{{padding:6px;border-radius:34px;background:var(--shell);box-shadow:inset 0 0 0 1px var(--ring);margin-top:34px}}.pair .shell{{margin-top:0}}
-.core{{border-radius:28px;background:var(--core);box-shadow:inset 0 1px 1px rgb(255 255 255/.12);padding:clamp(20px,2.6vw,36px)}}
-.lab{{color:var(--mute)}}
-.big{{font-weight:700;font-size:clamp(54px,7vw,104px);letter-spacing:-.05em;line-height:.95;font-variant-numeric:tabular-nums;margin-top:28px}}.big.hot{{color:var(--sig)}}
-.big+p{{color:var(--mute);font-size:14px;margin-top:14px}}
-.scroll{{overflow-x:auto}}svg{{display:block;width:100%;height:auto}}
-svg .t{{font:500 11px var(--mono);fill:var(--mute)}}svg .l{{font:600 12px var(--mono)}}
-.key{{display:flex;gap:22px;flex-wrap:wrap;color:var(--mute);font-size:13px;margin-bottom:18px}}.key span{{display:inline-flex;gap:8px;align-items:center}}.key svg{{width:14px;height:14px;display:inline-block}}
-table{{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}}
-th{{font:500 11px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--mute);text-align:left;padding:0 18px 12px 0;vertical-align:bottom}}
-td{{padding:11px 18px 11px 0;box-shadow:inset 0 1px 0 rgb(255 255 255/.07);white-space:nowrap}}th.n,td.n{{text-align:right;padding-right:0;padding-left:18px}}
-details{{margin-top:22px}}summary{{cursor:pointer;color:var(--mute);font-size:14px}}details .scroll{{margin-top:18px}}
-.list li{{padding:16px 0;box-shadow:inset 0 1px 0 rgb(255 255 255/.07);max-width:74ch;color:var(--mute)}}.list li b{{color:var(--ink);font-weight:600}}.list{{margin-top:28px}}
-.steps{{counter-reset:s;margin-top:28px}}.steps li{{counter-increment:s;padding:16px 0 16px 54px;position:relative;box-shadow:inset 0 1px 0 rgb(255 255 255/.07);max-width:74ch}}.steps li::before{{content:"0" counter(s);position:absolute;left:0;top:19px;font:500 11px var(--mono);letter-spacing:.1em;color:var(--sig)}}
-footer{{margin-top:110px;color:var(--mute);font-size:13px}}
-@keyframes rise{{from{{opacity:0;transform:translateY(18px)}}to{{opacity:1;transform:none}}}}
+code{{font:400 max(11px,.86em) var(--mono);background:var(--tint);padding:1px 5px;overflow-wrap:anywhere}}
+.cols{{position:fixed;inset:0;z-index:0;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--g);padding-inline:var(--m);max-width:var(--max);margin-inline:auto;pointer-events:none}}
+.cols i{{box-shadow:inset 1px 0 0 rgb(11 11 11/.045),inset -1px 0 0 rgb(11 11 11/.045)}}
+.hd,main{{position:relative;z-index:1}}
+.hd{{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--g);align-items:center;max-width:var(--max);margin-inline:auto;padding:1.25rem var(--m) 1.1rem}}
+.brand{{grid-column:1/span 3;justify-self:start;display:inline-flex;align-items:baseline;gap:.5rem;padding:11px 0;margin-block:-11px;white-space:nowrap}}
+.brand svg{{display:block;height:21px;width:auto}}.brand span{{font-weight:600;font-size:22px;line-height:1;letter-spacing:-.035em}}
+.hd-nav{{grid-column:4/span 6;display:flex;align-items:baseline;gap:1.6rem;font-size:15px;font-weight:500}}
+.hd-nav a{{white-space:nowrap;padding-bottom:2px;transition:color 140ms var(--e)}}.hd-nav a:hover,.hd-end a:hover{{color:var(--sig-d)}}
+.hd-nav a[aria-current]{{background:linear-gradient(var(--sig),var(--sig)) 0 100%/100% 1.5px no-repeat}}
+.hd-sec{{font:400 12px var(--mono);color:var(--sig-d)}}
+.hd-end{{grid-column:10/-1;display:flex;justify-content:flex-end;font-size:15px;font-weight:500}}
+.hd-cta{{display:inline-flex;align-items:center;gap:.35rem;padding-bottom:2px;background:linear-gradient(var(--ink),var(--ink)) 0 100%/100% 1.5px no-repeat;white-space:nowrap;transition:color 140ms var(--e)}}
+main{{counter-reset:sec;max-width:var(--max);margin:0 auto;padding:0 var(--m)}}
+.top{{padding-top:clamp(2.4rem,9vh,5.5rem)}}
+.eyebrow{{font:400 12px/1.45 var(--mono);color:var(--sig-d);animation:rise .8s var(--ex) both}}
+.stop{{color:var(--sig)}}
+h1{{font-weight:760;font-size:clamp(36px,5.4vw,88px);letter-spacing:-.052em;line-height:.92;max-width:17ch;margin:1.1rem 0 0 -.03em;text-wrap:balance;animation:rise .9s var(--ex) .06s both}}
+.lede{{font-size:clamp(17px,.36vw + 12px,20px);line-height:1.45;color:var(--ink-2);max-width:38em;margin-top:clamp(1.4rem,3.5vh,2.2rem);animation:rise .9s var(--ex) .12s both}}
+section{{padding-top:var(--sec)}}
+h2{{counter-increment:sec;font-weight:700;font-size:clamp(28px,3.2vw,52px);letter-spacing:-.045em;line-height:1;padding-right:max(0px,calc(100% - 22ch));padding-top:.55rem;box-shadow:inset 0 1.5px 0 var(--ink);text-wrap:balance}}
+h2::before{{content:counter(sec,decimal-leading-zero);display:block;margin-bottom:clamp(1.8rem,4vh,2.8rem);font:400 12px/1.45 var(--mono);letter-spacing:0;color:var(--sig-d)}}
+.note{{color:var(--ink-2);font-size:16px;max-width:44em;margin-top:1.1rem}}
+.pair{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:2rem var(--g);margin-top:clamp(2.4rem,6vh,4rem)}}
+.shell{{margin-top:2rem}}.pair .shell{{margin-top:0}}
+.pair .core{{display:flex;flex-direction:column;gap:1rem;padding-top:.9rem;box-shadow:inset 0 1px 0 var(--line)}}
+.lab{{font:400 12px/1.45 var(--mono);color:var(--ink-2)}}
+.big{{font-weight:700;font-size:clamp(56px,6vw,104px);letter-spacing:-.05em;line-height:.86}}.big.hot{{color:var(--sig)}}
+.big+p{{color:var(--ink-2);font-size:15px;max-width:30em}}
+.scroll{{overflow-x:auto}}svg{{display:block;width:100%;height:auto}}.core>.scroll svg{{max-width:820px}}
+svg .t{{font:400 11px var(--mono);fill:var(--mute)}}svg .l{{font:500 12px var(--mono)}}
+.key{{display:flex;gap:22px;flex-wrap:wrap;font:400 12px var(--mono);color:var(--ink-2);margin-bottom:18px}}.key span{{display:inline-flex;gap:8px;align-items:center}}.key svg{{width:14px;height:14px;display:inline-block}}
+table{{border-collapse:collapse;width:100%;font:400 13px/1.3 var(--mono)}}
+th{{font:400 12px/1.4 var(--mono);color:var(--ink);text-align:left;padding:.6rem 18px .6rem 0;vertical-align:bottom;box-shadow:inset 0 1.5px 0 var(--ink),inset 0 -1px 0 var(--ink)}}
+td{{padding:.6rem 18px .6rem 0;box-shadow:inset 0 -1px 0 var(--line);white-space:nowrap;color:var(--ink-2)}}td:first-child{{font:500 14.5px/1.3 var(--sans);color:var(--ink)}}th.n,td.n{{text-align:right;padding-right:0;padding-left:18px}}
+details{{margin-top:22px}}summary{{display:inline-flex;align-items:center;min-height:32px;font-size:14px;font-weight:500;cursor:pointer;list-style:none;padding-bottom:1px;background:linear-gradient(var(--ink),var(--ink)) 0 100%/100% 1px no-repeat}}summary::-webkit-details-marker{{display:none}}details .scroll{{margin-top:18px}}
+.list{{margin-top:2rem}}.list li{{padding:1rem 0;box-shadow:inset 0 -1px 0 var(--line);max-width:52em;color:var(--ink-2)}}.list li:first-child{{box-shadow:inset 0 1px 0 var(--line),inset 0 -1px 0 var(--line)}}.list li b{{color:var(--ink);font-weight:600}}
+.steps{{counter-reset:s;margin-top:2rem}}.steps li{{counter-increment:s;display:grid;grid-template-columns:3.2rem minmax(0,1fr);align-items:baseline;padding:1rem 0;box-shadow:inset 0 -1px 0 var(--line);max-width:52em;color:var(--ink-2)}}.steps li:first-child{{box-shadow:inset 0 1px 0 var(--line),inset 0 -1px 0 var(--line)}}.steps li::before{{content:"0" counter(s);font:400 12px var(--mono);color:var(--sig-d)}}
+.measured{{margin-top:var(--sec);color:var(--mute);font-size:15px;max-width:52em}}.measured a{{color:var(--ink);background:linear-gradient(var(--ink),var(--ink)) 0 100%/100% 1px no-repeat}}
+.ft{{container-type:inline-size;padding-bottom:1.6rem}}
+.ft-sig{{display:block;margin-block:max(clamp(5rem,12vh,8rem),10.6cqw) 10.6cqw}}.ft-sig svg{{display:block;width:100%;height:auto}}
+.ft-tb{{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;box-shadow:inset 0 1.5px 0 var(--ink);font:400 12px/1.45 var(--mono);color:var(--mute)}}
+.ft-tb>*{{min-width:0;margin:0 1.2rem 0 0;padding:.9rem 1.2rem .9rem 0;box-shadow:inset -1px 0 0 var(--line)}}.ft-tb>*:last-child{{box-shadow:none;margin-right:0;padding-right:0}}
+.ft-tb a{{color:var(--ink);background:linear-gradient(var(--line),var(--line)) 0 100%/100% 1px no-repeat}}.ft-tb a:hover{{color:var(--sig-d)}}
+@keyframes rise{{from{{opacity:0;transform:translateY(14px)}}}}
 @media (prefers-reduced-motion:reduce){{*{{animation:none!important;transition:none!important}}}}
-@media (max-width:767px){{.pair{{grid-template-columns:1fr}}.top{{padding-top:120px}}.nav a{{padding:0 11px;font-size:12.5px;min-height:40px}}.nav .brand{{padding:0 6px 0 8px}}.nav .lp,.nav .cta{{display:none}}}}
+@media (max-width:767px){{.hd{{row-gap:.9rem;padding-top:1rem}}.brand{{grid-column:1/span 7}}.hd-end{{grid-column:8/-1}}.hd-nav{{grid-column:1/-1;grid-row:2;gap:1.1rem;font-size:14.5px;overflow-x:auto}}.hd-cta{{font-size:14px}}
+.ft-tb{{grid-template-columns:minmax(0,1fr)}}.ft-tb>*{{margin:0;padding:.7rem 0;box-shadow:inset 0 -1px 0 var(--line)}}.ft-tb>*:last-child{{box-shadow:none}}}}
 </style>
-<nav class=nav aria-label=Site><a class=brand href="../../index.html" title="Lapla Arena: all sections"><span class=lp>Lapla Arena</span><span class=sec>AMD</span></a><a href="../index.html">Board</a><a href="../machines.html">Machines</a><a href="../compare.html">Compare</a><a href="./" aria-current=page>Lab</a><a href="../index.html#add" class=cta>Add a result</a></nav>
+<div class=cols aria-hidden=true><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<header class=hd><a class=brand href="../../index.html" aria-label="Lapla Arena: all sections"><svg viewBox="0 -7 481 107" width="94.4" height="21" aria-hidden=true>{LOGO}</svg><span>Arena</span></a><nav class=hd-nav aria-label=AMD><span class=hd-sec>AMD</span><a href="../index.html">Board</a><a href="../machines.html">Machines</a><a href="../compare.html">Compare</a><a href="./" aria-current=page>Lab</a></nav><div class=hd-end><a class=hd-cta href="../index.html#add">Add a result {ARROW}</a></div></header>
 <main>
 <div class=top>
-<span class="tag mono">Lab note · 24 Dec 2026 · small sample</span>
-<h1>Run the GPU and the NPU together: the GPU keeps <b>{pct(kept[('gpu','write_tps')])}</b> of its speed, the NPU <b>{pct(kept[('npu','write_tps')])}</b></h1>
+<p class=eyebrow>AMD · Lab note · 24 Dec 2026 · small sample</p>
+<h1>Run the GPU and the NPU together: the GPU keeps {pct(kept[('gpu','write_tps')])} of its speed, the NPU {pct(kept[('npu','write_tps')])}<span class=stop>.</span></h1>
 <p class=lede>One Ryzen AI Max 390 with 128 GB ran Qwen4-35B-A3B twice at once: on the graphics chip through llama.cpp and Vulkan, and on the NPU through FastFlowLM. Both write {f1(avg('gpu','write_tps') + avg('npu','write_tps'))} tokens a second between them, against {f1(g0['write_tps'])} for the GPU alone. The cost is not shared evenly.</p>
 <div class=pair>
-<div class=shell><div class=core><p class="lab mono">GPU · llama.cpp · Vulkan</p><p class=big>{f1(avg('gpu','write_tps'))}</p><p>tokens a second writing a reply with the NPU busy, {f1(g0['write_tps'])} alone</p></div></div>
-<div class=shell><div class=core><p class="lab mono">NPU · FastFlowLM</p><p class="big hot">{f1(avg('npu','write_tps'))}</p><p>tokens a second writing a reply with the GPU busy, {f1(n0['write_tps'])} alone</p></div></div>
+<div class=shell><div class=core><p class=lab>GPU · llama.cpp · Vulkan</p><p class=big>{f1(avg('gpu','write_tps'))}</p><p>tokens a second writing a reply with the NPU busy, {f1(g0['write_tps'])} alone</p></div></div>
+<div class=shell><div class=core><p class=lab>NPU · FastFlowLM</p><p class="big hot">{f1(avg('npu','write_tps'))}</p><p>tokens a second writing a reply with the GPU busy, {f1(n0['write_tps'])} alone</p></div></div>
 </div>
 <div class=shell><div class=core>{pair_table}</div></div>
 <p class=note>Two runs together, three requests each for the GPU and two for the NPU. "Kept" is the speed together over the speed alone, measured minutes apart.</p>
@@ -186,7 +203,7 @@ footer{{margin-top:110px;color:var(--mute);font-size:13px}}
 <h2>The NPU's loss follows how hard the GPU works, with a knee near 85 W</h2>
 <p class=note>NPU reply speed kept against package power, as the GPU engine is busy a larger share of the time. A quarter of the time costs the NPU 2%. All of the time costs it a quarter. The loss is not shared out by time: below about 85 W almost nothing is lost, above it about 0.7% for each watt.</p>
 <div class=shell><div class=core>
-<div class=key><span><svg viewBox="-8 -8 16 16"><path d="M0-6.5 6.5 5-6.5 5z" fill="{SIG}"/></svg>GPU writing replies</span><span><svg viewBox="-8 -8 16 16"><path d="M0-6.5 6.5 5-6.5 5z" fill="#0c0c0c" stroke="{INK}" stroke-width="2"/></svg>GPU reading prompts</span></div>
+<div class=key><span><svg viewBox="-8 -8 16 16"><path d="M0-6.5 6.5 5-6.5 5z" fill="{SIG}"/></svg>GPU writing replies</span><span><svg viewBox="-8 -8 16 16"><path d="M0-6.5 6.5 5-6.5 5z" fill="{PAPER}" stroke="{INK}" stroke-width="2"/></svg>GPU reading prompts</span></div>
 <div class=scroll>{chart_power()}</div>
 <details><summary>Table</summary>{duty_table}</details>
 </div></div>
@@ -227,7 +244,8 @@ footer{{margin-top:110px;color:var(--mute);font-size:13px}}
 </ul>
 </section>
 
-<footer><p>Measured 23 and 24 December 2026 on a Ryzen AI Max 390 with 128 GB, Radeon 8050S, Ubuntu 26.04, kernel 7.0. GPU: llama.cpp b13304 on Vulkan, Qwen4-35B-A3B Q4_K_M. NPU: FastFlowLM 1.0.17, its low-memory build of the same model. The numbers, the one-second sensor log and the two scripts are in the <a href="{REPO}">lab-data branch</a>.</p></footer>
+<p class=measured>Measured 23 and 24 December 2026 on a Ryzen AI Max 390 with 128 GB, Radeon 8050S, Ubuntu 26.04, kernel 7.0. GPU: llama.cpp b13304 on Vulkan, Qwen4-35B-A3B Q4_K_M. NPU: FastFlowLM 1.0.17, its low-memory build of the same model. The numbers, the one-second sensor log and the two scripts are in the <a href="{REPO}">lab-data branch</a>.</p>
+<footer class=ft><a class=ft-sig href="https://lapla.si/" aria-label="Lapla SI"><svg viewBox="0 -7 481 107" width="539.4" height="120" aria-hidden=true>{LOGO}</svg></a><div class=ft-tb><p>© 2026 Lapla SI</p><p>A lab note: two engines on one machine at once.</p><p>Measured with amd-ai-bench</p><p><a href="{REPO}">lab-data</a></p></div></footer>
 </main>
 """
 open(OUT, "w").write(page)
