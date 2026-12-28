@@ -2,7 +2,7 @@
 
 **A single binary that measures local AI on AMD Radeon and Ryzen AI machines running Linux: every way a model can reach the chip (ROCm, Vulkan, the CPU, the NPU), on the same weights, with the same requests.**
 
-[**Live arena**](https://ezcook.de/amd-ai-bench/) · [**A real benchmark report**](https://ezcook.de/amd-ai-bench/runs/20261221T191051Z-0dec.html) · [**GPU and NPU interference lab**](https://ezcook.de/amd-ai-bench/interference/)
+[**Live arena**](https://arena.lapla.si/amd/) · [**A real benchmark report**](https://arena.lapla.si/amd/runs/20261221T191051Z-0dec.html) · [**GPU and NPU interference lab**](https://arena.lapla.si/amd/interference/)
 
 ![The live dashboard with eight users](docs/screenshots/live.png)
 
@@ -14,7 +14,7 @@ Measured with this tool on a Ryzen AI Max 390 (Radeon 8050S, 128 GB, 96 GiB give
 
 ![Speed each engine keeps when the GPU and the NPU work at once](docs/figures/gpu-npu-together.svg)
 
-With one model on the GPU and one on the NPU, both answering, the GPU keeps 91 to 94% of its speed and the NPU 72 to 73%. The loss follows memory traffic and package power, which the two share. With both engines loaded, the machine also reset by itself 3 times in 24 hours with an uncorrected hardware error; it has not done so with either engine alone. The points, the model fitted to them and the scripts are in the [lab](https://ezcook.de/amd-ai-bench/interference/); `aab pair` runs the same test on your machine.
+With one model on the GPU and one on the NPU, both answering, the GPU keeps 91 to 94% of its speed and the NPU 72 to 73%. The loss follows memory traffic and package power, which the two share. With both engines loaded, the machine also reset by itself 3 times in 24 hours with an uncorrected hardware error; it has not done so with either engine alone. The points, the model fitted to them and the scripts are in the [lab](https://arena.lapla.si/amd/interference/); `aab pair` runs the same test on your machine.
 
 ### ROCm and Vulkan under load
 
@@ -28,9 +28,9 @@ More, in the same run: the NPU writes 14 tokens/s on 58 W where the GPU writes 4
 
 | | |
 |---|---|
-| [Live arena](https://ezcook.de/amd-ai-bench/) | Results from real machines, by model and by the way it reaches the chip. Anyone can add one. |
-| [A real benchmark report](https://ezcook.de/amd-ai-bench/runs/20261221T191051Z-0dec.html) | The page the tool writes after a run: speed at each request size, long inputs, 1 to 32 users, the evidence for where the model ran. |
-| [Interference lab](https://ezcook.de/amd-ai-bench/interference/) | GPU and NPU on one chip: each alone, beside a memory load, and together. |
+| [Live arena](https://arena.lapla.si/amd/) | Results from real machines, by model and by the way it reaches the chip. Anyone can add one. |
+| [A real benchmark report](https://arena.lapla.si/amd/runs/20261221T191051Z-0dec.html) | The page the tool writes after a run: speed at each request size, long inputs, 1 to 32 users, the evidence for where the model ran. |
+| [Interference lab](https://arena.lapla.si/amd/interference/) | GPU and NPU on one chip: each alone, beside a memory load, and together. |
 
 `aab demo` previews the dashboard with made-up numbers on any machine, no GPU needed.
 

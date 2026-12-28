@@ -1115,7 +1115,7 @@ fn main() -> Result<()> {
             for r in &rejected {
                 eprintln!("rejected {r}");
             }
-            println!("{accepted} run(s) published to {}", site.join("index.html").display());
+            println!("{accepted} run(s) published to {}", site.join(arena::SECTION).join("index.html").display());
             if strict && !rejected.is_empty() {
                 bail!("{} submission(s) rejected", rejected.len());
             }

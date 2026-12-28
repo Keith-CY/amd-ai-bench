@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
-const SITE: &str = "ezcook.de/amd-ai-bench";
+const SITE: &str = "arena.lapla.si/amd";
 const HEADLINE: &str = "2048/256";
 
 /// One measured model on one engine, reduced to what the pages show.

@@ -48,7 +48,7 @@ aab summary <run folder>  # show a finished run's summary page again; rewrites c
 aab compare <before> <after>   # two runs side by side: what clearly changed
 aab pair <url> <url> --names gpu,npu   # two servers you started: each alone, beside a memory load, and both at once
 aab submit <run folder>   # check a run and write its arena submission file; uploads nothing
-aab arena <submissions> <site>   # build the static leaderboard
+aab arena <submissions> <site>   # build the static site: the board in <site>/amd/, a landing page at the top
 ~~~
 
 With `--endpoint` the tool measures the model a local server is hosting, so any engine and any model can be compared on the same machine. The server must be on this machine and report token counts. The engine is recognised where it can be (llama.cpp, Ollama, FastFlowLM, LM Studio, vLLM); `--endpoint-name` names it otherwise, and `--endpoint-channel rocm|vulkan|cpu|npu` says how it reaches the hardware. A result is listed as engine and channel, for example `ollama · ROCm` or `fastflowlm · NPU`. What the tool cannot read from another engine's log is shown as that engine's own claim, not as a verified fact. With `--tests context` (or the standard preset) it also sends long inputs of growing size, each a first time, then again unchanged, then with a follow-up question after its reply, and says whether the second send and the follow-up were answered from what the server had already read; sizes go up to `--max-context` and stop at the first one the server does not accept.

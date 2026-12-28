@@ -98,24 +98,100 @@ fn placement(r: &Value) -> String {
 
 const CSP_STATIC: &str = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'";
 const CSP_SCRIPT: &str = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
-/// A report page carries its own styles and loads nothing.
-const CSP_REPORT: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+/// A report page carries its own styles, loads only the site's fonts and runs nothing.
+const CSP_REPORT: &str = CSP_STATIC;
 
-fn head(title: &str, csp: &str, current: &str) -> String {
-    let mut h = format!(
-        "<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\"><meta name=viewport content=\"width=device-width,initial-scale=1\"><meta name=color-scheme content=dark><title>{}</title><style>{CSS}</style><nav class=nav aria-label=\"Site\"><a class=brand href=\"index.html\">AMD AI Arena</a>",
-        esc(&if current == "index.html" { title.to_string() } else { format!("{title} · AMD AI Arena") }),
-    );
-    for (href, name, class) in [("index.html", "Board", ""), ("machines.html", "Machines", ""), ("compare.html", "Compare", ""), ("interference/", "Lab", ""), ("index.html#add", "Add a result", " class=cta")] {
-        let _ = write!(h, "<a href=\"{href}\"{class}{}>{name}</a>", if href == current { " aria-current=page" } else { "" });
-    }
-    h + "</nav><main>"
+/// The site's name. The board is one section of it, in its own folder below the landing page.
+pub const SITE_NAME: &str = "Lapla Arena";
+pub const SECTION: &str = "amd";
+const SECTION_NAME: &str = "AMD";
+
+/// The two fonts, for a page whose path to the board's folder is `up`.
+fn faces(up: &str) -> String {
+    format!(
+        "@font-face{{font-family:Sora;src:url({up}fonts/sora.woff2) format(\"woff2\");font-weight:100 800;font-display:swap}}@font-face{{font-family:\"Martian Mono\";src:url({up}fonts/martian-mono.woff2) format(\"woff2\");font-weight:100 800;font-display:swap}}"
+    )
 }
 
-/// A report page as published on the site: no scripts can run on it, and it links back.
+/// The navigation of the board's pages. `up` leads from the page to the board's folder: empty on
+/// the board's own pages, `../` on a report. The name leads to the landing page.
+fn nav(up: &str, current: &str) -> String {
+    let mut h = format!("<nav class=nav aria-label=\"Site\"><a class=brand href=\"{up}../index.html\" title=\"{SITE_NAME}: all sections\"><span class=lp>{SITE_NAME}</span><span class=sec>{SECTION_NAME}</span></a>");
+    for (href, name, class) in [("index.html", "Board", ""), ("machines.html", "Machines", ""), ("compare.html", "Compare", ""), ("interference/", "Lab", ""), ("index.html#add", "Add a result", " class=cta")] {
+        let _ = write!(h, "<a href=\"{up}{href}\"{class}{}>{name}</a>", if href == current { " aria-current=page" } else { "" });
+    }
+    h + "</nav>"
+}
+
+fn head(title: &str, csp: &str, current: &str) -> String {
+    format!(
+        "<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\"><meta name=viewport content=\"width=device-width,initial-scale=1\"><meta name=color-scheme content=dark><title>{}</title><style>{}{BASE}{CSS}</style>{}<main>",
+        esc(&if current == "index.html" { format!("{SECTION_NAME} · {SITE_NAME}") } else { format!("{title} · {SECTION_NAME} · {SITE_NAME}") }),
+        faces(""),
+        nav("", current),
+    )
+}
+
+/// A report page as published on the site: dressed like the board, no scripts can run on it, and
+/// it links back.
 pub fn report_page(html: &str) -> String {
-    html.replacen("<meta charset=utf-8>", &format!("<meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP_REPORT}\">"), 1)
-        .replacen("<main>", "<main><p class=sub><a href=\"../index.html\">AMD AI Arena</a> · full report of one run</p>", 1)
+    html.replacen("<meta charset=utf-8>", &format!("<meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP_REPORT}\"><meta name=color-scheme content=dark>"), 1)
+        .replacen("</style>", &format!("</style><style>{}{BASE}{REPORT_SKIN}</style>", faces("../")), 1)
+        .replacen("<main>", &format!("{}<main><span class=\"tag mono\">{SECTION_NAME} · full report of one run</span>", nav("../", "")), 1)
+        .replacen(" · amd-ai-bench</title>", &format!(" · {SECTION_NAME} · {SITE_NAME}</title>"), 1)
+}
+
+/// The page at an address the board had before it moved: it sends the reader to `to`, keeping
+/// what follows `#`, which holds a selection on the compare view and the board.
+pub fn moved(to: &str) -> String {
+    let to = esc(to);
+    format!(
+        "<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\"><meta name=robots content=noindex><meta http-equiv=refresh content=\"0; url={to}\"><link rel=canonical href=\"{to}\"><title>Moved · {SITE_NAME}</title><script>location.replace(\"{to}\"+location.hash)</script><p>This page is now at <a href=\"{to}\">{to}</a>.</p></html>"
+    )
+}
+
+/// The top of the site: what it is, and one card for each section with its fastest result.
+pub fn landing(rows: &[Value]) -> String {
+    let mut sorted: Vec<&Value> = rows.iter().collect();
+    sorted.sort_by(by_speed);
+    let machines = {
+        let mut v: Vec<&str> = rows.iter().map(|r| st(r, "machine")).collect();
+        v.sort();
+        v.dedup();
+        v.len()
+    };
+    let up = format!("{SECTION}/");
+    let mut h = format!(
+        "<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP_SCRIPT}\"><meta name=viewport content=\"width=device-width,initial-scale=1\"><meta name=color-scheme content=dark><meta name=description content=\"Independent measurements of local AI on real machines: speed, waiting time and power, each linked to the run behind it.\"><title>{SITE_NAME}</title><style>{}{BASE}{CSS}{LANDING}</style>\
+<nav class=nav aria-label=\"Site\"><a class=brand href=\"index.html\" aria-current=page><span class=lp>{SITE_NAME}</span></a><a href=\"{up}index.html\">{SECTION_NAME}</a><a href=\"https://lapla.si/\">Lapla SI</a></nav><main>\
+<header class=home><span class=\"tag mono\">Independent measurements</span><h1>Local AI, <b>measured</b> where it runs.</h1><p class=lede>Speed, waiting time and power from real machines, one family of hardware to a section. Every number links to the run behind it: the machine, its drivers, the engine and each request.</p></header>\
+<section class=secs aria-label=\"Sections\"><a class=\"shell sx\" href=\"{up}index.html\"><div class=core><div class=sh><span class=\"mono lab\">01 · {SECTION_NAME}</span><span class=\"mono lab\">Radeon graphics · Ryzen AI</span></div><div class=sb><h2>{SECTION_NAME}</h2><p>llama.cpp on ROCm and Vulkan, and the engines owners run themselves, on Radeon graphics and Ryzen AI processors.</p></div>",
+        faces(&up),
+    );
+    match sorted.first().filter(|r| tps(r).is_some()) {
+        Some(top) => {
+            let _ = write!(
+                h,
+                "<div class=sf><div class=\"big hot\">{}<small>tokens/s</small></div><p>The fastest so far: {} with <span class=nw>{}</span>, one user.</p></div>{}",
+                tps(top).map_or("–".into(), fmt),
+                esc(st(top, "gpu")),
+                esc(st(top, "model")),
+                dial(&sorted)
+            );
+        }
+        None => h.push_str("<div class=sf><p>No results yet.</p></div>"),
+    }
+    let latest = rows.iter().map(|r| st(r, "date")).max().filter(|d| !d.is_empty()).map(|d| format!("<span class=dt> · latest {}</span>", esc(d))).unwrap_or_default();
+    let _ = write!(
+        h,
+        "<div class=st><span class=mono>{} · {}{latest}</span><span class=go>Open the board<i aria-hidden=true><svg viewBox=\"0 0 12 12\"><path d=\"M3.5 8.5 8.5 3.5M4.5 3.5h4v4\"/></svg></i></span></div></div></a></section>\
+<p class=note>Not affiliated with AMD or with any other company named here. Results are self-reported unless marked verified.</p>\
+<footer><span>{SITE_NAME} is run by <a href=\"https://lapla.si/\">Lapla SI</a>. The numbers behind each section are in its <a href=\"{up}data.json\">data.json</a>.</span><span class=mono>amd-ai-bench</span></footer></main>\
+<script>(function(){{var h=location.hash;if(h.indexOf('=')>0||h==='#add'||h==='#board')location.replace('{up}index.html'+h)}})()</script></html>",
+        plural(rows.len(), "result"),
+        plural(machines, "machine"),
+    );
+    h
 }
 
 /// One result as a row of a list. On the board it names its machine and can be picked for the
@@ -268,7 +344,7 @@ fn highlights(rows: &[Value], top: &Value) -> String {
         let (winner, hi, lo) = if p.2 > p.1 { ("Vulkan", p.2, p.1) } else { ("ROCm", p.1, p.2) };
         let (v, r) = (both.iter().filter(|x| x.2 > x.1).count(), both.iter().filter(|x| x.1 > x.2).count());
         let rest = if both.len() == 1 { "Same machine, same model, same engine.".to_string() } else { format!("Of {} measured on both, Vulkan is faster on {v} and ROCm on {r}.", plural(both.len(), "model")) };
-        cards.push((false, "ROCm or Vulkan".into(), format!("+{:.0}", gap(p) * 100.0), format!("% for {winner} on {}", esc(p.0)), format!("{} against {} tokens/s. {rest}", fmt(hi), fmt(lo))));
+        cards.push((false, "ROCm or Vulkan".into(), format!("+{:.0}", gap(p) * 100.0), format!("% faster on {winner}"), format!("{}: {} against {} tokens/s. {rest}", esc(p.0), fmt(hi), fmt(lo))));
     }
     let spans: &[u8] = match cards.len() {
         1 => &[12],
@@ -297,10 +373,11 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
         v
     };
     let machines = uniq("machine").len();
-    let mut h = head("AMD AI Arena", CSP_SCRIPT, "index.html");
-    let _ = write!(h, "<header class=hero><span class=\"tag mono\">AMD AI Arena · {} · {}", plural(rows.len(), "result"), plural(machines, "machine"));
+    let mut h = head("Board", CSP_SCRIPT, "index.html");
+    let _ = write!(h, "<header class=hero><span class=\"tag mono\">{SECTION_NAME} · {} · {}", plural(rows.len(), "result"), plural(machines, "machine"));
+    // The date is left out on narrow screens, so that the tag stays on one line.
     if let Some(d) = rows.iter().map(|r| st(r, "date")).max().filter(|d| !d.is_empty()) {
-        let _ = write!(h, " · {}", esc(d));
+        let _ = write!(h, "<span class=dt> · latest {}</span>", esc(d));
     }
     h.push_str("</span>");
     match sorted.first().filter(|r| tps(r).is_some()) {
@@ -358,9 +435,9 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
 }
 
 const ADD: &str = "<section id=add><h2>Add a result</h2><div class=bento><div class=\"shell s7\"><div class=core><ol class=steps>\
-<li><b>Run.</b> On the machine, run <code>aab run</code>. The quick preset is enough for a row here; <code>--preset standard</code> adds long inputs, more clients and a sustained load.</li>\
-<li><b>Submit.</b> Run <code>aab submit &lt;run folder&gt;</code>. It checks the run, writes the submission file into that folder and prints its name. Nothing is uploaded.</li>\
-<li><b>Pull request.</b> Add the file, under the name it was given, to <code>submissions/</code> on the <code>arena-data</code> branch and open a pull request against that branch. Only runs with the default settings are listed. A check validates the file; once merged, the site rebuilds.</li>\
+<li><p><b>Run.</b> On the machine, run <code>aab run</code>. The quick preset is enough for a row here; <code>--preset standard</code> adds long inputs, more clients and a sustained load.</p></li>\
+<li><p><b>Submit.</b> Run <code>aab submit &lt;run folder&gt;</code>. It checks the run, writes the submission file into that folder and prints its name. Nothing is uploaded.</p></li>\
+<li><p><b>Pull request.</b> Add the file, under the name it was given, to <code>submissions/</code> on the <code>arena-data</code> branch and open a pull request against that branch. Only runs with the default settings are listed. A check validates the file; once merged, the site rebuilds.</p></li>\
 </ol></div></div><div class=\"shell s5\"><div class=core><div><span class=\"mono lab\">In the file</span><p>The machine model, BIOS, kernel and driver versions, and the measurements with a digest of the request records.</p></div>\
 <div><span class=\"mono lab\">Not in the file</span><p>No host name, no serial number, no user name. It is a plain JSON file, so you can read it before sending it. Everything on the <code>arena-data</code> branch is public.</p></div></div></div></div>\
 <p class=note>Results are self-reported. A run sent with its per-request records is marked reproducible once the figures have been recomputed from them, and verified only when a maintainer lists its file name in <code>verified.txt</code>. A result far from the others for the same machine is marked as needing review. A combination that failed is listed as failed.</p></section>";
@@ -376,7 +453,7 @@ pub fn machines(rows: &[Value], failed: &[Value]) -> String {
         groups.entry(key(r)).or_default().1.push(r);
     }
     let mut h = head("Machines", CSP_STATIC, "machines.html");
-    let _ = write!(h, "<header class=top><span class=\"tag mono\">AMD AI Arena · {}</span><h1>Machines</h1><p class=note>Every result from the same GPU in the same system, across models and engines. One user sending 2,048 tokens and receiving 256. Results are self-reported unless marked verified.</p>", plural(groups.len(), "machine"));
+    let _ = write!(h, "<header class=top><span class=\"tag mono\">{SECTION_NAME} · {}</span><h1>Machines</h1><p class=note>Every result from the same GPU in the same system, across models and engines. One user sending 2,048 tokens and receiving 256. Results are self-reported unless marked verified.</p>", plural(groups.len(), "machine"));
     if groups.len() > 1 {
         h.push_str("<ul class=fr>");
         for ((gpu, system, id), (ok, bad)) in &groups {
@@ -422,40 +499,45 @@ pub fn machines(rows: &[Value], failed: &[Value]) -> String {
 /// The compare view. Its content is built in the browser from the embedded rows.
 pub fn compare(rows: &[Value]) -> String {
     let mut h = head("Compare", CSP_SCRIPT, "compare.html");
-    h.push_str("<header class=top><span class=\"tag mono\">AMD AI Arena · Compare</span><h1>Compare</h1><p class=note>Two to four results of the same model, side by side. The address of this page keeps the selection, so it can be shared.</p></header><noscript><div class=card><p>This view needs JavaScript. The <a href=\"index.html\">board</a>, the <a href=\"machines.html\">machine pages</a> and every report work without it.</p></div></noscript>");
+    let _ = write!(h, "<header class=top><span class=\"tag mono\">{SECTION_NAME} · Compare</span><h1>Compare</h1><p class=note>Two to four results of the same model, side by side. The address of this page keeps the selection, so it can be shared.</p></header><noscript><div class=card><p>This view needs JavaScript. The <a href=\"index.html\">board</a>, the <a href=\"machines.html\">machine pages</a> and every report work without it.</p></div></noscript>");
     h.push_str("<form id=pick class=\"card js\" aria-label=\"Choose results\"><label class=sel><span class=vh>Model</span><select id=pm name=model></select></label><p class=note id=ph>Pick two to four results.</p><div id=pl class=picks></div></form><div id=out class=js></div>");
     let _ = write!(h, "<footer><span>Letters mark the selected results. A is the brightest bar, D the faintest.</span><span class=mono>amd-ai-bench</span></footer></main><script type=\"application/json\" id=arena-data>{}</script><script>{JS_COMMON}{JS_COMPARE}</script></html>", script_json(&json!({ "rows": rows })));
     h
 }
 
-const CSS: &str = r##"
-@font-face{font-family:Sora;src:url(fonts/sora.woff2) format("woff2");font-weight:100 800;font-display:swap}
-@font-face{font-family:"Martian Mono";src:url(fonts/martian-mono.woff2) format("woff2");font-weight:100 800;font-display:swap}
+/// What every page of the site shares: colours, type, the navigation and the eyebrow tag.
+const BASE: &str = r##"
 *,*::before,*::after{box-sizing:border-box}
 :root{--bg:#050505;--core:#0c0c0c;--ink:#f4f1ea;--mute:#8d8a83;--sig:#ffb224;--shell:rgb(255 255 255/.045);--ring:rgb(255 255 255/.07);--e:cubic-bezier(.32,.72,0,1);--m:clamp(16px,4vw,64px);--mono:"Martian Mono",ui-monospace,monospace;color-scheme:dark}
 html{-webkit-text-size-adjust:100%;scroll-behavior:smooth;scroll-padding-top:96px}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Sora,ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
 body::before{content:"";position:fixed;inset:0;background:radial-gradient(60vw 50vh at 78% -8%,rgb(255 178 36/.16),transparent 70%),radial-gradient(50vw 50vh at 0% 100%,rgb(255 120 40/.07),transparent 70%);pointer-events:none}
-h1,h2,h3,p,ol,ul,dl,dd,fieldset{margin:0}ol,ul{padding:0;list-style:none}fieldset{border:0;padding:0;min-width:0}
 a{color:inherit;text-underline-offset:3px;text-decoration-color:rgb(244 241 234/.35)}a:hover{text-decoration-color:currentColor}
-button,select,input{font:inherit;color:inherit}[hidden]{display:none!important}html:not(.js) .js{display:none!important}
 :focus-visible{outline:2px solid var(--sig);outline-offset:3px}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .mono{font:500 11px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase}
-code{font:500 .84em var(--mono);background:rgb(255 255 255/.07);padding:2px 6px;border-radius:6px;overflow-wrap:anywhere}
-.gl{width:10px;height:10px;flex:none;fill:currentColor}.gl .h{fill:none;stroke:currentColor;stroke-width:1.4}
+code{font:500 max(11px,.84em) var(--mono);background:rgb(255 255 255/.07);padding:2px 6px;border-radius:6px;overflow-wrap:anywhere}
 .nav{position:fixed;z-index:10;top:22px;left:50%;transform:translateX(-50%);display:flex;gap:2px;align-items:center;padding:6px;border-radius:999px;background:rgb(20 20 20/.6);-webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);box-shadow:inset 0 0 0 1px rgb(255 255 255/.08);max-width:calc(100vw - 16px)}
 .nav a{display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;font-size:13px;color:var(--mute);white-space:nowrap;text-decoration:none;transition:color .4s var(--e),background .4s var(--e),transform .4s var(--e)}
 .nav a:hover,.nav a[aria-current]{color:var(--ink);background:rgb(255 255 255/.07)}.nav a:active{transform:scale(.97)}
-.nav .brand{font-weight:700;font-size:15px;color:var(--ink);letter-spacing:-.01em;padding:0 14px 0 16px}.nav .brand:hover{background:none}
+.nav .brand{display:inline-flex;align-items:center;gap:10px;font-weight:700;font-size:15px;color:var(--ink);letter-spacing:-.01em;padding:0 10px 0 16px}.nav .brand:hover,.nav .brand[aria-current]{background:none}.nav .sec{font:500 11px/1 var(--mono);letter-spacing:.1em;padding:6px 9px;border-radius:99px;background:rgb(255 178 36/.14);color:var(--sig)}
 .nav .cta,.nav .cta:hover{background:var(--sig);color:#1a1200;font-weight:600}
-main{position:relative;max-width:1560px;margin:0 auto;padding:0 var(--m)}
 .tag{align-self:flex-start;display:inline-block;padding:7px 14px;border-radius:999px;background:rgb(255 255 255/.06);color:var(--mute);animation:rise .9s var(--e) both}
+@keyframes rise{from{opacity:0;transform:translateY(18px)}}@keyframes needle{from{opacity:0;transform:scaleY(0)}}
+@media(max-width:767px){.nav a{padding:0 11px;font-size:12.5px;min-height:40px}.nav .brand{padding:0 6px 0 8px}.nav .brand:has(.sec) .lp,.nav .cta{display:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
+"##;
+
+const CSS: &str = r##"
+h1,h2,h3,p,ol,ul,dl,dd,fieldset{margin:0}ol,ul{padding:0;list-style:none}fieldset{border:0;padding:0;min-width:0}
+button,select,input{font:inherit;color:inherit}[hidden]{display:none!important}html:not(.js) .js{display:none!important}
+.gl{width:10px;height:10px;flex:none;fill:currentColor}.gl .h{fill:none;stroke:currentColor;stroke-width:1.4}
+main{position:relative;max-width:1560px;margin:0 auto;padding:0 var(--m)}
 h1{font-weight:300;font-size:clamp(30px,4.4vw,64px);letter-spacing:-.035em;line-height:1.08;max-width:20ch;margin-top:26px;overflow-wrap:anywhere;animation:rise .9s var(--e) .08s both}h1 b{font-weight:700;color:var(--sig)}
 h2{font-weight:300;font-size:clamp(30px,4vw,56px);letter-spacing:-.035em;line-height:1.08;overflow-wrap:anywhere}
 h3{font-weight:600;font-size:18px;letter-spacing:-.01em;margin:36px 0 14px}
 .note{color:var(--mute);font-size:15px;max-width:68ch;margin-top:14px}h2+.note{margin-bottom:34px}
-.hero{min-height:100svh;display:flex;flex-direction:column;justify-content:flex-end;padding:120px 0 48px}
+.hero{display:flex;flex-direction:column;padding:150px 0 40px}.tag .dt{white-space:nowrap}
 .top{display:flex;flex-direction:column;padding:150px 0 0}.top .fr{margin-top:26px}
 .dial{position:relative;margin-top:clamp(40px,8vh,90px);height:230px;animation:rise 1s var(--e) .18s both}
 .ticks i{position:absolute;bottom:34px;width:1px;height:10px;background:rgb(255 255 255/.22)}.ticks i.big{height:22px;background:rgb(255 255 255/.5)}
@@ -471,9 +553,9 @@ section{padding-top:clamp(84px,13vh,160px)}
 .core{height:100%;border-radius:28px;background:var(--core);box-shadow:inset 0 1px 1px rgb(255 255 255/.12);padding:clamp(22px,2.6vw,36px);display:flex;flex-direction:column;justify-content:space-between;gap:36px}
 .lab{color:var(--mute);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .big{font-weight:700;font-size:clamp(54px,7vw,112px);letter-spacing:-.05em;line-height:.9;font-variant-numeric:tabular-nums}.big.hot{color:var(--sig)}
-.big small{font:500 13px var(--mono);letter-spacing:0;color:var(--mute);margin-left:10px;overflow-wrap:anywhere}
+.big small{font:500 13px var(--mono);letter-spacing:0;color:var(--mute);margin-left:10px;overflow-wrap:break-word}
 .core p{color:var(--mute);max-width:44ch;font-size:15px;margin-top:14px}.core .lab+p{color:var(--ink);margin-top:10px}
-.steps{counter-reset:s;display:grid;gap:26px}.steps li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);color:var(--mute);font-size:15px}.steps li::before{content:"0" counter(s);font:500 12px/1.9 var(--mono);color:var(--sig)}.steps b{color:var(--ink);font-weight:600}
+.steps{counter-reset:s;display:grid;gap:26px}.steps li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);align-items:baseline;color:var(--mute);font-size:15px}.steps p{max-width:62ch}.steps code{white-space:nowrap}h2+.bento{margin-top:34px}.steps li::before{content:"0" counter(s);font:500 12px/1.9 var(--mono);color:var(--sig)}.steps b{color:var(--ink);font-weight:600}
 .filters{display:grid;gap:10px;margin-bottom:26px}.fr{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .pill{position:relative;display:inline-flex}.pill input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 .pill span,select,button,.btn{display:inline-flex;align-items:center;min-height:40px;padding:0 16px;border:0;border-radius:999px;font-size:13px;line-height:1.2;background:rgb(255 255 255/.06);color:var(--mute);text-decoration:none;cursor:pointer;transition:background .4s var(--e),color .4s var(--e),transform .4s var(--e)}
@@ -491,10 +573,10 @@ section{padding-top:clamp(84px,13vh,160px)}
 .who b{display:block;font-weight:600;font-size:17px;letter-spacing:-.01em;overflow-wrap:anywhere}
 .meta{display:flex;gap:7px;align-items:center;font:500 11px/1.5 var(--mono);color:var(--mute);margin-top:4px;overflow-wrap:anywhere}.meta a{color:var(--ink)}.m2{display:block}
 .tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:9px}
-.badge{display:inline-block;font:500 10px/1.3 var(--mono);padding:4px 9px;border-radius:99px;background:rgb(255 255 255/.07);color:var(--ink);white-space:nowrap;flex:none}
+.badge{display:inline-block;font:500 11px/1.3 var(--mono);padding:4px 9px;border-radius:99px;background:rgb(255 255 255/.07);color:var(--ink);white-space:nowrap;flex:none}
 .badge.g::before{content:"✓ "}.badge.w,.badge.c,.badge.d{background:none;box-shadow:inset 0 0 0 1px rgb(244 241 234/.4)}.badge.w::before{content:"! "}.badge.d{color:var(--sig);box-shadow:inset 0 0 0 1px rgb(255 178 36/.5)}
 .ln{height:6px;border-radius:99px;background:rgb(255 255 255/.06);overflow:hidden}.ln i{display:block;height:100%;border-radius:99px;background:rgb(244 241 234/.75);transform-origin:left;transition:transform .7s var(--e)}
-.v{text-align:right}.vn{display:block;font-weight:700;font-size:28px;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}.vu{display:block;font:500 10px var(--mono);color:var(--mute);margin-top:7px}
+.v{text-align:right}.vn{display:block;font-weight:700;font-size:28px;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}.vu{display:block;font:500 11px var(--mono);color:var(--mute);margin-top:7px}
 .x{font:500 11px/1.75 var(--mono);color:var(--mute)}
 .act{display:flex;flex-direction:column;align-items:flex-end;gap:5px;font:500 11px/1.5 var(--mono);color:var(--mute);white-space:nowrap}.act a{color:var(--ink)}
 .pick{display:inline-flex;align-items:center;gap:8px;min-height:28px;cursor:pointer}.pick:has(:disabled){opacity:.35;cursor:default}
@@ -518,16 +600,61 @@ dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:10px 32px;fo
 details{margin-top:18px}summary{display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;background:rgb(255 255 255/.06);color:var(--mute);font-size:13px;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}details[open] summary{color:var(--ink)}
 .wrap{overflow-x:auto;margin-top:12px}table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--ring);overflow-wrap:anywhere}th{font:500 11px/1.7 var(--mono);color:var(--mute)}
-.n{text-align:right;font-variant-numeric:tabular-nums}tr.diff th,tr.diff td{background:rgb(255 178 36/.07)}th .badge{margin-left:6px;font-size:9px;padding:3px 7px}
+.n{text-align:right;font-variant-numeric:tabular-nums}tr.diff th,tr.diff td{background:rgb(255 178 36/.07)}th .badge{margin-left:6px;padding:3px 7px}
 footer{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;padding:90px 0 110px;color:var(--mute);font-size:13px}
-@keyframes rise{from{opacity:0;transform:translateY(18px)}}@keyframes needle{from{opacity:0;transform:scaleY(0)}}
 @media(max-width:1100px){.rows>li{grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;padding:16px 18px}.rk{display:none}.who{grid-column:1;grid-row:1}.v{grid-column:2;grid-row:1}.ln{grid-column:1/3;grid-row:2}.x{grid-column:1/3;grid-row:3}.act{grid-column:1/3;grid-row:4;flex-direction:row;align-items:center;gap:16px;flex-wrap:wrap}
 .rows>li.fail{grid-template-columns:minmax(0,1fr)}.rows>li.fail>*{grid-column:1;grid-row:auto}}
-@media(max-width:767px){.nav .brand{display:none}.nav a{padding:0 11px;font-size:12.5px;min-height:40px}.hero{min-height:auto;padding:110px 0 30px}.top{padding-top:110px}.dial{height:190px}.n span{display:none}.n.lead span{display:block}.labs span:nth-child(even){display:none}
+@media(max-width:767px){.hero{padding:110px 0 30px}.top{padding-top:110px}.dial{height:190px}.n span{display:none}.n.lead span{display:block}.labs span:nth-child(even){display:none}
 .bento{grid-template-columns:minmax(0,1fr);gap:14px}.bento>*{grid-column:auto}dl{grid-template-columns:minmax(0,1fr);gap:2px}dd{margin-bottom:12px}
 .wrap table,.wrap tr,.wrap th,.wrap td{display:block}.wrap tr:first-child{display:none}.wrap tr{padding:10px 0;border-bottom:1px solid var(--ring)}.wrap th,.wrap td{border:0;padding:2px 0;text-align:left}.wrap td{display:flex;gap:12px}.wrap td::before{content:attr(data-l);font:600 11px/1.7 var(--mono);color:var(--mute);min-width:16px}
 .cmpbar{border-radius:26px;flex-wrap:wrap;justify-content:flex-end;padding:10px}.cmpbar span{flex-basis:100%;margin:0 6px 4px}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:560px){.tag .dt{display:none}}
+"##;
+
+/// The landing page: a large statement and one card for each section.
+const LANDING: &str = r##"
+.home{display:flex;flex-direction:column;padding:clamp(140px,20vh,220px) 0 0}
+.home h1{font-size:clamp(42px,7.4vw,116px);max-width:13ch;letter-spacing:-.05em;line-height:.98}
+.lede{color:var(--mute);font-size:clamp(16px,1.35vw,19px);max-width:54ch;margin-top:30px;animation:rise .9s var(--e) .16s both}
+.secs{padding-top:clamp(72px,11vh,130px)}
+.sx{display:block;color:inherit;text-decoration:none;transition:transform .8s var(--e)}.sx:hover{transform:translateY(-4px)}.sx:active{transform:scale(.99)}
+.sx .core{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:44px 56px;padding:clamp(24px,3.4vw,52px)}
+.sh,.sx .dial,.st{grid-column:1/-1}.sh{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.sb h2{font-weight:700;font-size:clamp(64px,10vw,160px);letter-spacing:-.06em;line-height:.85}
+.sx .core .sb p{color:var(--mute);font-size:16px;max-width:46ch;margin-top:22px}
+.sf{align-self:end;justify-self:end;text-align:right}.sx .core .sf p{margin:14px 0 0 auto;max-width:34ch}
+.sx .dial{margin-top:0;height:190px}.sx .n.lead span{display:none}
+.st{display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;padding-top:24px;box-shadow:inset 0 1px 0 var(--ring)}.st .mono{color:var(--mute)}
+.go{display:inline-flex;align-items:center;gap:14px;min-height:50px;padding:6px 6px 6px 24px;border-radius:999px;background:var(--sig);color:#1a1200;font-weight:600;font-size:14px;transition:transform .5s var(--e)}
+.go i{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:rgb(26 18 0/.12);transition:transform .7s var(--e)}
+.go svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.sx:hover .go i{transform:translate(2px,-2px) scale(1.06)}.sx:active .go{transform:scale(.98)}
+.secs+.note{margin-top:30px}.nw{white-space:nowrap}
+@media(max-width:560px){.st .dt{display:none}}
+@media(max-width:767px){.home{padding-top:120px}.sx .core{grid-template-columns:minmax(0,1fr);gap:30px}.sf{justify-self:start;text-align:left}.sx .core .sf p{margin-left:0}.sx .dial{height:170px}.go{width:100%;justify-content:space-between}}
+"##;
+
+/// A run's report as published on the site: the report's own layout, in the site's colours and
+/// type. Channels are told apart by lightness and named in each legend.
+const REPORT_SKIN: &str = r##"
+:root{--page:#050505;--surface:#0c0c0c;--ink:#f4f1ea;--ink2:#8d8a83;--rule:rgb(255 255 255/.08);--s-rocm:#f4f1ea;--s-vulkan:#8d8a83;--warn:#ffb224;--crit:#ffb224;--good:#f4f1ea}
+main{position:relative;max-width:1180px;padding:150px var(--m) 110px}
+h1{font-weight:300;font-size:clamp(30px,4.4vw,60px);letter-spacing:-.035em;line-height:1.08;margin:26px 0 14px;animation:rise .9s var(--e) .08s both}
+h2{font-weight:300;font-size:clamp(26px,3vw,40px);letter-spacing:-.03em;line-height:1.12;margin:clamp(72px,10vh,120px) 0 14px}
+h3{font-weight:600;font-size:15px;letter-spacing:-.01em;margin:0 0 4px}
+.sub{color:var(--ink2);font-size:14px;max-width:80ch}h2+.sub{margin-bottom:10px}
+.card{border:0;border-radius:28px;padding:clamp(18px,2.4vw,30px);margin:24px 6px;box-shadow:0 0 0 6px var(--shell),inset 0 1px 1px rgb(255 255 255/.12)}
+.tiles{gap:18px;margin-top:40px}.tiles .card,.grid .card{margin:6px}.grid{gap:18px 24px}
+.tile span{font-size:13px}.tile>span:first-child{font:500 11px/1.6 var(--mono);letter-spacing:.06em}
+.tile b{font-weight:700;font-size:clamp(36px,3.6vw,52px);letter-spacing:-.045em;line-height:1;margin:12px 0 10px}.tile b small{font:500 12px var(--mono)!important;letter-spacing:0;color:var(--ink2);margin-left:4px}
+th{font:500 11px/1.6 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink2);padding:0 14px 10px 0;vertical-align:bottom}
+td{padding:9px 14px 9px 0;font-variant-numeric:tabular-nums}th,td{border-bottom:1px solid var(--rule)}
+svg text{font-family:var(--mono);font-size:11px}
+.legend{font:500 11px/1.6 var(--mono);letter-spacing:.04em;flex-wrap:wrap}.legend i{width:16px;height:6px;border-radius:9px;vertical-align:middle}
+details{margin-top:16px}summary{display:inline-flex;align-items:center;min-height:34px;padding:0 14px;border-radius:999px;background:rgb(255 255 255/.06);list-style:none}summary::-webkit-details-marker{display:none}details[open] summary{color:var(--ink)}
+.badge{font:500 11px/1.4 var(--mono);border:0;background:rgb(255 255 255/.07);padding:4px 9px;white-space:normal}
+footer{margin-top:100px}
+@media(max-width:767px){main{padding-top:110px}}
 "##;
 
 const JS_COMMON: &str = r##"'use strict';
@@ -623,7 +750,7 @@ function save(){try{history.replaceState(null,'',sel.length?'#r='+sel.map(functi
 function shade(i){return 'o'+i}
 function picker(){
 clear(pl);
-rows.filter(function(r){return r.model===pm.value}).sort(function(a,b){return(b.tokens_per_second||0)-(a.tokens_per_second||0)}).forEach(function(r){
+rows.filter(function(r){return r.model===pm.value}).sort(speed).forEach(function(r){
 var lab=el('label'),box=el('input');box.type='checkbox';box.checked=sel.indexOf(r)>=0;box.disabled=!box.checked&&sel.length>=4;
 box.addEventListener('change',function(){if(box.checked){if(sel.length<4)sel.push(r)}else sel=sel.filter(function(x){return x!==r});save();picker();render()});
 lab.appendChild(box);lab.appendChild(el('span',null,name(r)+' · '+(typeof r.tokens_per_second==='number'?fmt(r.tokens_per_second)+' tokens/s':'–')+(r.verified?' · verified':'')));pl.appendChild(lab)});
@@ -667,10 +794,16 @@ FACTS.forEach(function(f){var v=sel.map(function(r){return fact(r,f[0])}),diff=v
 var fc=el('div','card');fc.appendChild(el('h3',null,'Configuration'));fc.appendChild(el('p','sub',n?n+' of '+body.length+' rows differ. They are marked.':'The selected results report the same configuration.'));
 fc.appendChild(table([''].concat(sel.map(function(r,i){return L[i]})),body,marks));out.appendChild(fc);
 }
+function speed(a,b){return(b.tokens_per_second||0)-(a.tokens_per_second||0)}
+function busiest(){var n=Object.create(null),best=null;rows.slice().sort(speed).forEach(function(r){n[r.model]=(n[r.model]||0)+1});
+rows.slice().sort(speed).forEach(function(r){if(best===null||n[r.model]>n[best])best=r.model});return best}
 function start(){
 sel=parse();
 clear(pm);models.forEach(function(m){var o=el('option',null,m);o.value=m;pm.appendChild(o)});
 if(sel.length)pm.value=sel[0].model;
+else if(models.length){
+// Nothing chosen in the address: open on the model with the most results, its two fastest side by side.
+pm.value=busiest();var two=rows.filter(function(r){return r.model===pm.value}).sort(speed).slice(0,2);if(two.length===2)sel=two}
 picker();render();
 }
 pm.addEventListener('change',function(){sel=[];save();picker();render()});
