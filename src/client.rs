@@ -97,6 +97,12 @@ pub struct Record {
     pub server_cache_n: Option<u64>,
     pub server_prefill_tps: Option<f64>,
     pub server_decode_tps: Option<f64>,
+    /// Speculative decoding, where the server reports it (Loom): tokens a drafter proposed and
+    /// how many of them the model accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_draft_n: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_draft_accepted: Option<u64>,
     /// Open-loop load only: when the request was due, on the same clock as `start`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled: Option<f64>,
@@ -225,6 +231,8 @@ fn stream_inner(url: &str, payload: &Value, timeout: Duration, origin: Instant) 
             r.server_cache_n = t["cache_n"].as_u64();
             r.server_prefill_tps = t["prompt_per_second"].as_f64();
             r.server_decode_tps = t["predicted_per_second"].as_f64();
+            r.server_draft_n = t["draft_n"].as_u64();
+            r.server_draft_accepted = t["draft_n_accepted"].as_u64();
         }
         for choice in event["choices"].as_array().into_iter().flatten() {
             let delta = &choice["delta"];
@@ -372,7 +380,7 @@ mod tests {
                 send(json!({"choices": [{"delta": {"content": "x"}}]}));
             }
             send(json!({"choices": [{"delta": {}, "finish_reason": "length"}]}));
-            send(json!({"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": n + think as usize}, "timings": {"prompt_n": 7, "cache_n": 0, "predicted_per_second": 50.0}}));
+            send(json!({"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": n + think as usize}, "timings": {"prompt_n": 7, "cache_n": 0, "predicted_per_second": 50.0, "draft_n": 6, "draft_n_accepted": 4}}));
             s.write_all(b"data: [DONE]\n\n").unwrap();
         });
         port
@@ -401,6 +409,7 @@ mod tests {
         assert!((r.inter_token_latency.unwrap() - (latency - ttft) / 4.0).abs() < 1e-9);
         assert_eq!(r.time_to_first_output_token, r.time_to_first_token);
         assert_eq!(r.text_sha256.as_ref().unwrap().len(), 64);
+        assert_eq!((r.server_draft_n, r.server_draft_accepted), (Some(6), Some(4)));
         assert!(judge(r.clone(), 7, 5).ok);
         assert_eq!(judge(r.clone(), 8, 5).failure.as_deref(), Some("input_length_mismatch"));
         assert_eq!(judge(r, 7, 6).failure.as_deref(), Some("truncated"));

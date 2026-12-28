@@ -13,6 +13,7 @@ mod engine;
 mod estimate;
 mod gguf;
 mod load;
+mod loom;
 mod metrics;
 mod openloop;
 mod pair;
@@ -269,6 +270,20 @@ struct RunArgs {
     /// name, e.g. ollama-rocm
     #[arg(long, value_parser = ["rocm", "vulkan", "cpu", "npu", "native"])]
     endpoint_channel: Option<String>,
+    /// Start AMD's Loom server on this model package (a folder loom-fetch installed) and measure
+    /// it like --endpoint. The result also records the Loom release, the package's checksums and
+    /// the server options
+    #[arg(long, value_name = "DIR")]
+    loom: Option<PathBuf>,
+    /// With --loom: the loom-serve to start. Default: loom-serve on the PATH, else the newest in an
+    /// engines/loom-* folder of the tool's home
+    #[arg(long, value_name = "FILE")]
+    loom_serve: Option<PathBuf>,
+    /// With --loom: one more option for loom-serve, as it takes it, for example
+    /// --loom-arg=--wait_mode=blocking or --loom-arg=--memory_bytes=83000000000; repeatable.
+    /// Without a --device the server runs on the AMD GPU (--device=amdgpu)
+    #[arg(long, value_name = "OPTION", allow_hyphen_values = true)]
+    loom_arg: Vec<String>,
 }
 
 struct Plan {
@@ -594,21 +609,52 @@ fn run_endpoint(a: &RunArgs, url: &str, probe: Value, gpu: String) -> Result<()>
     if let Some(c) = a.endpoint_channel.as_deref().filter(|c| !target.engine.ends_with(&format!("-{c}"))) {
         target.engine = format!("{}-{c}", target.engine);
     }
+    let run_id = format!("{}-{:04x}", utc_now().replace([':', '-'], ""), std::process::id() & 0xffff);
+    let out = a.out.clone().unwrap_or_else(|| engine::home().join("runs").join(&run_id));
+    fs::create_dir_all(out.join("logs"))?;
+    let _locks = engine::exclusive(&a.lock)?;
+    measure_target(a, &target, probe, gpu, &out, run_id, Value::Null)
+}
+
+/// Start loom-serve on a package, measure it as one endpoint cell, and stop it.
+fn run_loom(a: &RunArgs, dir: &Path, probe: Value, gpu: String) -> Result<()> {
+    if a.endpoint.is_some() || !a.also_endpoint.is_empty() {
+        bail!("--loom starts its own server; it does not go with --endpoint or --also-endpoint");
+    }
+    if !a.models.is_empty() || a.embed_only || a.image_only || !a.model.is_empty() || a.engine_dir.is_some() || a.engine_backend.is_some() || a.tensors_on_gpu.is_some() {
+        bail!("--models, --model, --engine-dir and --tensors-on-gpu are for the built-in runner; --loom measures the model in the package");
+    }
+    // Checked before waiting for the locks.
+    loom::package(dir)?;
+    loom::devices_file(&loom::options(&a.loom_arg)?)?;
+    let exe = loom::find_serve(a.loom_serve.as_deref())?;
+    let run_id = format!("{}-{:04x}", utc_now().replace([':', '-'], ""), std::process::id() & 0xffff);
+    let out = a.out.clone().unwrap_or_else(|| engine::home().join("runs").join(&run_id));
+    fs::create_dir_all(out.join("logs"))?;
+    let _locks = engine::exclusive(&a.lock)?;
+    let (_server, target, extra) = loom::start(dir, &exe, &a.loom_arg, &out.join("logs"))?;
+    measure_target(a, &target, probe, gpu, &out, run_id, extra)
+}
+
+/// Measure one server as the only cell of a run and write the result. `extra` is added to the
+/// cell's evidence: what the tool saw of a server it started.
+fn measure_target(a: &RunArgs, target: &endpoint::Target, probe: Value, gpu: String, out: &Path, run_id: String, extra: Value) -> Result<()> {
     client::set_profile(target.profile.clone());
     let unsupported: Vec<&String> = a.tests.iter().filter(|t| !["quality", "context", "shapes"].contains(&t.as_str())).collect();
     if !unsupported.is_empty() {
         say!("With --endpoint these tests are not run yet: {}", unsupported.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
     }
-    let run_id = format!("{}-{:04x}", utc_now().replace([':', '-'], ""), std::process::id() & 0xffff);
-    let out = a.out.clone().unwrap_or_else(|| engine::home().join("runs").join(&run_id));
-    fs::create_dir_all(out.join("logs"))?;
     say!("{gpu}\nModel: {} on {}{}\nOutput: {}", target.shown(), target.engine, target.version.as_ref().map(|v| format!(" {v}")).unwrap_or_default(), out.display());
-    let _locks = engine::exclusive(&a.lock)?;
     ui::start(&a.ui, ui::Theme::parse(&a.theme).context("--theme is panel, quiet or score")?, !a.no_live_text);
     let mut records: Vec<Record> = Vec::new();
     let before = records.len();
-    let mut cell = endpoint::measure(&target, &a.preset.plan(), &gpu, !a.no_concurrency, a.tests.iter().any(|t| t == "quality"), (a.tests.iter().any(|t| t == "context") || a.preset == Preset::Standard).then_some(a.max_context), a.tests.iter().any(|t| t == "shapes"), &out.join("logs"), &mut records);
+    let mut cell = endpoint::measure(target, &a.preset.plan(), &gpu, !a.no_concurrency, a.tests.iter().any(|t| t == "quality"), (a.tests.iter().any(|t| t == "context") || a.preset == Preset::Standard).then_some(a.max_context), a.tests.iter().any(|t| t == "shapes"), &out.join("logs"), &mut records);
     cell["request_records"] = json!([before, records.len()]);
+    if let Some(extra) = extra.as_object() {
+        for (k, v) in extra.iter().filter(|(_, v)| !v.is_null()) {
+            cell["evidence"][k] = v.clone();
+        }
+    }
     let doc = json!({
         "schema": "radeon-bench/result/1",
         "run_id": run_id,
@@ -621,7 +667,7 @@ fn run_endpoint(a: &RunArgs, url: &str, probe: Value, gpu: String) -> Result<()>
         "energy": {"status": "untested", "reason": "no outlet power meter"},
         "probe": probe,
     });
-    finish(&out, &doc, &records)
+    finish(out, &doc, &records)
 }
 
 /// Measure the model a running server hosts, as one more cell of this run.
@@ -662,6 +708,9 @@ fn run(mut a: RunArgs) -> Result<()> {
         let gaps = replay::parse_list::<f64>(&a.replay_gap, "--replay-gap").map_err(anyhow::Error::msg)?;
         say!("Replay: {} requests, {} passes. Replies are not stored or shown.", requests.len(), concurrency.len() * gaps.len());
         replay::set_options(replay::Options { requests, sha256: replay::file_sha256(&bytes), concurrency, gaps, name: a.replay_name.clone() });
+    }
+    if let Some(dir) = a.loom.clone() {
+        return run_loom(&a, &dir, probe, gpu);
     }
     if let Some(url) = a.endpoint.clone() {
         return run_endpoint(&a, &url, probe, gpu);

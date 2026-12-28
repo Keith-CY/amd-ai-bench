@@ -470,6 +470,12 @@ pub fn free_port() -> Result<u16> {
 
 /// Start the server and wait until it reports healthy.
 pub fn launch(exe: &Path, args: &[String], env: &[(String, String)], log: &Path, port: u16, startup: Duration) -> Result<Server> {
+    launch_watching(exe, args, env, log, port, startup, |_, _| None)
+}
+
+/// `launch`, asking `failed` between health checks whether the server has said it cannot get
+/// ready; it answers with the server's reason, and the server is stopped.
+pub fn launch_watching(exe: &Path, args: &[String], env: &[(String, String)], log: &Path, port: u16, startup: Duration, failed: impl Fn(&ureq::Agent, u16) -> Option<String>) -> Result<Server> {
     let out = fs::File::create(log)?;
     let begin = Instant::now();
     let child = command(exe, env).args(args).stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out).spawn()?;
@@ -492,6 +498,9 @@ pub fn launch(exe: &Path, args: &[String], env: &[(String, String)], log: &Path,
             .is_some_and(|v| v["status"] == json!("ok"));
         if healthy {
             break;
+        }
+        if let Some(why) = failed(&agent, port) {
+            return fail("unsupported", format!("the server could not get ready: {why}"));
         }
         if begin.elapsed() > startup {
             return fail("startup_timeout", format!("not healthy after {} s", startup.as_secs()));
