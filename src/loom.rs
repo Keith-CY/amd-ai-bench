@@ -292,31 +292,54 @@ mod tests {
         assert_eq!(registration_failure(&json!({})), None);
     }
 
-    /// A stand-in for loom-serve: prints a version, or answers the routes the tool reads.
+    /// A stand-in for loom-serve, in the shell alone (a build sandbox may have nothing else): it
+    /// prints a version, or writes its arguments and waits on a pipe nobody writes to until it is
+    /// stopped. `serve` answers for it on the port it was given.
     const FAKE: &str = r#"#!/bin/sh
 for a in "$@"; do [ "$a" = --version ] && { echo 0.3.0@e2c41a720363911c04606ce0f4417e2d55630352; exit 0; }; done
-exec python3 - "$@" <<'PY'
-import http.server, json, sys
-port = int([a for a in sys.argv[1:] if a.startswith("--listen=")][0].rsplit(":", 1)[1])
-open("args.txt", "w").write("\n".join(sys.argv[1:]))
-fail = "--fake_fail" in sys.argv
-model = {"id": "Qwen/Qwen4-35B-A3B", "owned_by": "local", "loom": {"kind": "text", "endpoint": "/v1/chat/completions"}}
-if fail:
-    model["loom"].update({"registration": "failed", "error": {"code": 8, "message": "model parameters exceed the physical pool budget of 32724774912 bytes"}})
-routes = {"/health": {"status": "starting" if fail else "ok"}, "/v1/models": {"object": "list", "data": [model]},
-          "/v1/status": {"object": "list", "data": [model], "server": {"resources": {"devices": [{"key": "device", "id": "rdna", "name": "AMD Radeon 8050S Graphics"}]}}}}
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        body = routes.get(self.path)
-        self.send_response(503 if fail and self.path == "/health" else 200 if body else 404)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(json.dumps(body or {}).encode())
-    def log_message(self, *a):
-        pass
-http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
-PY
+printf '%s\n' "$@" > args.txt
+read x < hold
 "#;
+
+    /// Answer the routes the tool reads, on the port the stand-in in `bin` is started with; with
+    /// `--fake_fail` among its arguments, as a server whose model could not be registered.
+    fn serve(bin: PathBuf) {
+        use std::io::{Read, Write};
+        std::thread::spawn(move || {
+            let args = (0..500)
+                .find_map(|_| {
+                    let a = fs::read_to_string(bin.join("args.txt")).ok().filter(|a| a.contains("--listen="));
+                    if a.is_none() {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    a
+                })
+                .expect("the stand-in was not started");
+            let port: u16 = args.lines().find_map(|l| l.strip_prefix("--listen=")).and_then(|l| l.rsplit(':').next()).and_then(|p| p.parse().ok()).unwrap();
+            let fail = args.lines().any(|l| l == "--fake_fail");
+            let mut model = json!({"id": "Qwen/Qwen4-35B-A3B", "owned_by": "local", "loom": {"kind": "text", "endpoint": "/v1/chat/completions"}});
+            if fail {
+                model["loom"]["registration"] = json!("failed");
+                model["loom"]["error"] = json!({"code": 8, "message": "model parameters exceed the physical pool budget of 32724774912 bytes"});
+            }
+            let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { continue };
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let path = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("").to_string();
+                let (status, body) = match path.as_str() {
+                    "/health" if fail => (503, json!({"status": "starting"})),
+                    "/health" => (200, json!({"status": "ok"})),
+                    "/v1/models" => (200, json!({"object": "list", "data": [model]})),
+                    "/v1/status" => (200, json!({"object": "list", "data": [model], "server": {"resources": {"devices": [{"key": "device", "id": "rdna", "name": "AMD Radeon 8050S Graphics"}]}}})),
+                    _ => (404, json!({})),
+                };
+                let body = body.to_string();
+                let _ = write!(s, "HTTP/1.0 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            }
+        });
+    }
 
     #[test]
     fn a_started_server_is_measured_with_how_it_was_started() {
@@ -331,6 +354,10 @@ PY
         let exe = bin.join("loom-serve");
         fs::write(&exe, FAKE).unwrap();
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        let hold = std::ffi::CString::new(bin.join("hold").to_string_lossy().as_bytes()).unwrap();
+        // SAFETY: a path the test owns, as a NUL-terminated string.
+        assert_eq!(unsafe { libc::mkfifo(hold.as_ptr(), 0o600) }, 0);
+        serve(bin.clone());
         let spin = ["--device=amdgpu://?completion_spin_ns=4294967295".to_string()];
         let (server, target, seen) = start(&pkg, &exe, &spin, &logs).unwrap();
         assert_eq!((target.engine.as_str(), target.version.as_deref(), target.model.as_str()), ("loom-native", Some("0.3.0 (e2c41a72)"), "Qwen/Qwen4-35B-A3B"));
@@ -351,6 +378,8 @@ PY
         drop(server);
         // A model the server cannot register stops the start at once, with the server's reason.
         let begin = std::time::Instant::now();
+        fs::remove_file(bin.join("args.txt")).unwrap();
+        serve(bin.clone());
         let err = start(&pkg, &exe, &["--fake_fail".to_string()], &logs).err().unwrap().to_string();
         assert!(err.contains("physical pool budget") && begin.elapsed() < Duration::from_secs(60), "{err}");
         fs::remove_dir_all(dir).unwrap();
