@@ -345,6 +345,10 @@ pub struct Identity {
     pub weights_bytes: Vec<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engine_source: Option<String>,
+    /// A ROCm distribution other than the pinned one: its folder's name and the checksum of its
+    /// HIP library. Absent for the pinned distribution and for other backends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rocm_runtime: Option<String>,
 }
 
 pub fn identity(gpu: &str, backend: &str, model_id: &str, server: &ServerParams) -> Result<Identity> {
@@ -374,6 +378,7 @@ pub fn identity(gpu: &str, backend: &str, model_id: &str, server: &ServerParams)
         model_source: m.user.as_ref().map(|u| u.source.clone()),
         weights_bytes: if m.user.is_some() { m.files.iter().map(|f| f.size).collect() } else { Vec::new() },
         engine_source,
+        rocm_runtime: None,
     })
 }
 

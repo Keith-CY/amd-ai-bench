@@ -267,6 +267,8 @@ pub fn describe_dir(dir: &Path, channel: &str, rocm: Option<&Path>) -> Result<Us
 }
 
 /// The extracted ROCm distribution: the explicit path, or a `runtime-*` folder near a search path.
+/// A folder named as a pinned distribution is taken before any other, wherever it is; otherwise
+/// the last by name in the first place that has one.
 pub fn rocm_runtime(explicit: Option<&Path>, search: &[PathBuf]) -> Option<PathBuf> {
     if let Some(p) = explicit {
         return p.join("lib").is_dir().then(|| p.to_path_buf());
@@ -278,6 +280,7 @@ pub fn rocm_runtime(explicit: Option<&Path>, search: &[PathBuf]) -> Option<PathB
             roots.push(parent.to_path_buf());
         }
     }
+    let mut other = None;
     for root in roots {
         let mut hits: Vec<PathBuf> = fs::read_dir(&root)
             .into_iter()
@@ -287,11 +290,44 @@ pub fn rocm_runtime(explicit: Option<&Path>, search: &[PathBuf]) -> Option<PathB
             .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("runtime-")) && p.join("lib").is_dir())
             .collect();
         hits.sort();
-        if let Some(hit) = hits.pop() {
-            return Some(hit);
+        if let Some(hit) = hits.iter().rev().find(|p| pinned_rocm(p)) {
+            return Some(hit.clone());
+        }
+        if other.is_none() {
+            other = hits.pop();
         }
     }
-    None
+    other
+}
+
+/// A distribution in a folder named as one in the runtime registry, which is where `aab`
+/// unpacks the pinned tarball after checking it.
+fn pinned_rocm(dir: &Path) -> bool {
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    crate::runtime::runtimes().iter().any(|r| r.kind == "rocm" && r.folder == name)
+}
+
+/// What a cell records of its ROCm distribution: the folder's name (never its path), whether it
+/// is the pinned one, and the checksum of its HIP library.
+pub fn rocm_facts(dir: &Path) -> serde_json::Value {
+    let hip = fs::read_dir(dir.join("lib")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("libamdhip64.so"))).min();
+    serde_json::json!({
+        "folder": dir.file_name().map(|n| n.to_string_lossy().into_owned()),
+        "pinned": pinned_rocm(dir),
+        "hip_sha256": hip.and_then(|p| sha256_file(&fs::canonicalize(&p).unwrap_or(p)).ok()),
+    })
+}
+
+/// The part of a cell's identity that names its ROCm distribution: nothing for the pinned one, so
+/// that pinned cells keep their digests, and the folder's name with its HIP library's checksum
+/// for any other.
+pub fn rocm_identity(dir: Option<&Path>) -> Option<String> {
+    let dir = dir?;
+    if pinned_rocm(dir) {
+        return None;
+    }
+    let f = rocm_facts(dir);
+    Some(format!("{} {}", f["folder"].as_str().unwrap_or(""), f["hip_sha256"].as_str().unwrap_or("unknown")))
 }
 
 /// A minimal environment: no inherited LLAMA_, GGML_ or device-selection variables.

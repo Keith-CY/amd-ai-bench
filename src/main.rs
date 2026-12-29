@@ -373,6 +373,16 @@ struct Ctx<'a> {
     tensors_on_gpu: Option<&'a str>,
     /// `--draft-mtp`, given to every server of the cell.
     draft: Option<&'a registry::Draft>,
+    /// The ROCm distribution the engine loads, for a ROCm build.
+    rocm: Option<&'a Path>,
+}
+
+/// The identity of a server of this cell: the pinned files, its settings, and a ROCm
+/// distribution other than the pinned one.
+fn identify(ctx: &Ctx, gpu: &str, backend: &str, model_id: &str, params: &ServerParams) -> Result<registry::Identity> {
+    let mut id = registry::identity(gpu, backend, model_id, params)?;
+    id.rocm_runtime = engine::rocm_identity(ctx.rocm);
+    Ok(id)
 }
 
 /// The settings a server of this cell runs with: drafting, when asked for, is part of them.
@@ -404,8 +414,11 @@ fn start(ctx: &Ctx, tag: &str, params: &ServerParams) -> Result<(engine::Server,
 fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, concurrency: bool, records: &mut Vec<Record>) -> Result<Value> {
     let tag = format!("{model_id}-{backend}");
     let base = drafting(ctx, ServerParams { tensors_on_gpu: ctx.tensors_on_gpu.map(String::from), ..Default::default() });
-    let id = registry::identity(gpu, backend, model_id, &base)?;
+    let id = identify(ctx, gpu, backend, model_id, &base)?;
     let mut cell = json!({"digest": registry::digest(&id), "identity": id});
+    if let Some(dir) = ctx.rocm {
+        cell["rocm_runtime"] = engine::rocm_facts(dir);
+    }
     let recorder = sensors::record(sensors::INTERVAL);
     let recording = Instant::now();
     let mut window: Option<(f64, f64, u64)> = None;
@@ -469,7 +482,7 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
                 let row = format!("{level} user{}", if level == 1 { "" } else { "s" });
                 ui::sub(&row, "");
                 let params = ServerParams { slots: level, slot_context: 4096, ..Default::default() };
-                let level_id = registry::identity(gpu, backend, model_id, &drafting(ctx, params.clone()))?;
+                let level_id = identify(ctx, gpu, backend, model_id, &drafting(ctx, params.clone()))?;
                 let mut entry = json!({"digest": registry::digest(&level_id), "status": "complete"});
                 let run = (|| -> Result<load::Level> {
                     let (server, _) = start(ctx, &format!("{tag}-c{level}"), &params)?;
@@ -897,7 +910,7 @@ fn run(mut a: RunArgs) -> Result<()> {
                     Some(pattern) => Some(tensors_on_gpu(pattern, &weights)?),
                     None => None,
                 };
-                let ctx = Ctx { exe: &exe, env: &env, device: &device, weights: &weights, logs: &out.join("logs"), tensors_on_gpu: a.tensors_on_gpu.as_deref(), draft: draft.as_ref() };
+                let ctx = Ctx { exe: &exe, env: &env, device: &device, weights: &weights, logs: &out.join("logs"), tensors_on_gpu: a.tensors_on_gpu.as_deref(), draft: draft.as_ref(), rocm: rocm.as_deref().filter(|_| channel == "rocm") };
                 let first = records.len();
                 let measured = measure(&ctx, &plan, &gpu, backend, model_id, !a.no_concurrency, &mut records);
                 for r in &mut records[first..] {
@@ -1086,11 +1099,19 @@ fn main() -> Result<()> {
         }
         Cmd::Compare { before, after, floor } => {
             let read = |f: &PathBuf| -> Result<Value> { Ok(serde_json::from_str(&fs::read_to_string(f.join("result.json")).with_context(|| format!("no result.json in {}", f.display()))?)?) };
-            let lines = compare::lines(&read(&before)?, &read(&after)?, floor / 100.0);
+            let (b, a) = (read(&before)?, read(&after)?);
+            let lines = compare::lines(&b, &a, floor / 100.0);
             if lines.is_empty() {
                 bail!("the two runs share no model on the same backend");
             }
             print!("{}", compare::table(&lines));
+            let changes = compare::changes(&b, &a);
+            if !changes.is_empty() {
+                println!("\nAlso different between the two runs:");
+                for c in changes {
+                    println!("- {c}");
+                }
+            }
         }
         Cmd::Summary { folder } => {
             let doc: Value = serde_json::from_str(&fs::read_to_string(folder.join("result.json")).context("no result.json in that folder")?)?;

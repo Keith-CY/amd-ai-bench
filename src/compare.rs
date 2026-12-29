@@ -79,6 +79,58 @@ pub fn lines(before: &Value, after: &Value, floor: f64) -> Vec<Line> {
     out
 }
 
+/// What else differs between the two runs, which a difference in the numbers may come from:
+/// the tool, the machine's software and settings, and each shared cell's files and settings.
+pub fn changes(before: &Value, after: &Value) -> Vec<String> {
+    let text = |v: &Value| match v {
+        Value::Null => None,
+        Value::String(s) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+        Value::Array(a) => Some(a.iter().map(|x| x.as_str().map_or(x.to_string(), str::to_string)).collect::<Vec<_>>().join(", ")).filter(|s| !s.is_empty()),
+        other => Some(other.to_string()),
+    };
+    let mut out = Vec::new();
+    let mut check = |what: &str, x: &Value, y: &Value| {
+        let (p, q) = (text(x), text(y));
+        if p != q {
+            out.push(format!("{what}: {} → {}", p.as_deref().unwrap_or("not recorded"), q.as_deref().unwrap_or("not recorded")));
+        }
+    };
+    for (what, path) in [
+        ("amd-ai-bench", "tool_version"),
+        ("Measuring method", "method_version"),
+        ("Preset", "preset"),
+        ("Pinned engine", "engine_tag"),
+        ("BIOS", "probe.system.bios_version"),
+        ("Kernel", "probe.system.kernel"),
+        ("Platform profile", "probe.system.platform_profile"),
+        ("CPU governor", "probe.cpu.governor"),
+        ("CPU energy preference", "probe.cpu.energy_performance_preference"),
+        ("Mesa", "probe.software.mesa_package"),
+        ("linux-firmware", "probe.software.linux_firmware_package"),
+        ("VBIOS", "probe.gpus.0.vbios_version"),
+        ("Dedicated GPU memory (bytes)", "probe.gpus.0.vram_total_bytes"),
+        ("Shared GPU memory (bytes)", "probe.gpus.0.gtt_total_bytes"),
+    ] {
+        let at = |doc: &Value| {
+            let mut v = doc.clone();
+            for k in path.split('.') {
+                v = match k.parse::<usize>() { Ok(i) => v[i].clone(), Err(_) => v[k].clone() };
+            }
+            v
+        };
+        check(what, &at(before), &at(after));
+    }
+    let name = |c: &Value| format!("{}/{}", c["model"].as_str().unwrap_or("?"), c["backend"].as_str().unwrap_or("?"));
+    let empty = Vec::new();
+    for b in before["cells"].as_array().unwrap_or(&empty) {
+        let Some(a) = after["cells"].as_array().unwrap_or(&empty).iter().find(|a| name(a) == name(b)) else { continue };
+        check(&format!("{} settings and files (digest)", name(b)), &b["digest"], &a["digest"]);
+        check(&format!("{} ROCm distribution", name(b)), &b["rocm_runtime"]["folder"], &a["rocm_runtime"]["folder"]);
+        check(&format!("{} ROCm HIP library", name(b)), &b["rocm_runtime"]["hip_sha256"], &a["rocm_runtime"]["hip_sha256"]);
+    }
+    out
+}
+
 fn number(v: f64) -> String {
     if v.abs() >= 100.0 { format!("{v:.0}") } else if v.abs() >= 10.0 { format!("{v:.1}") } else { format!("{v:.2}") }
 }
@@ -121,5 +173,14 @@ mod tests {
         assert_eq!(what, ["512/128 reply tokens/s", "512/128 first token s", "2048/256 reply tokens/s", "2048/256 first token s", "32768 in, first send: first token s", "32768 in, sent again: first token s", "4 at once, total tokens/s"]);
         assert_eq!(l.iter().map(|x| x.verdict).collect::<Vec<_>>(), ["no clear change", "no clear change", "no clear change", "no clear change", "no clear change", "better", "no clear change"]);
         assert!(table(&l).contains("| m/npu | 32768 in, sent again: first token s | 87.0 (86.1 to 87.9) | 0.40 (0.40 to 0.40) | -99.5% | better |"));
+    }
+
+    #[test]
+    fn what_else_changed_between_two_runs_is_listed() {
+        let run = |kernel: &str, mesa: Option<&str>, digest: &str| json!({"tool_version": "0.3.8", "probe": {"system": {"kernel": kernel}, "software": {"mesa_package": mesa}, "gpus": [{"vbios_version": "113"}]},
+            "cells": [{"model": "m", "backend": "rocm", "digest": digest, "rocm_runtime": {"folder": "runtime-10.0.0-gfx1151"}}]});
+        assert!(changes(&run("7.0.0", Some("26.0"), "aa"), &run("7.0.0", Some("26.0"), "aa")).is_empty());
+        let c = changes(&run("7.0.0", Some("26.0"), "aa"), &run("7.0.1", None, "bb"));
+        assert_eq!(c, ["Kernel: 7.0.0 → 7.0.1", "Mesa: 26.0 → not recorded", "m/rocm settings and files (digest): aa → bb"]);
     }
 }

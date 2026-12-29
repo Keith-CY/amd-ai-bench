@@ -66,7 +66,7 @@ To measure a server you already run (Ollama, FastFlowLM, LM Studio, vLLM, your o
 - **Proof of where the model ran.** The engine's log is read for the device, the layers placed on it and the memory taken; a run that fell back to the CPU is marked as one.
 - **The machine, while it works.** GPU use, memory, package power and temperatures are read 4 times a second and cut into loading, reading the prompt and writing the reply.
 - **Servers it did not start** are measured through the same requests; what cannot be read from their logs is shown as the engine's own word.
-- **Two runs differ.** `aab compare` calls a change one only when the two runs' ranges do not overlap and the medians are at least 10% apart.
+- **Two runs differ.** `aab compare` calls a change one only when the two runs' ranges do not overlap and the medians are at least 10% apart, and lists what else differs between them: kernel, Mesa, firmware, BIOS, power settings, the memory split, the ROCm distribution and each cell's settings and files.
 
 ## Contribute a result
 
