@@ -48,6 +48,6 @@ Each row covers one prompt per language and three rounds. Inputs including the c
 | [summary.csv](summary.csv) | Eight workload summaries |
 | [by_prompt.csv](by_prompt.csv) | 32 prompt and quantization summaries |
 
-The 16 original [prompts](../../../linux/workloads.py) represent examples of each task. Repeats measure run-to-run variation on the same inputs. No pair had identical response hashes. With natural stopping, wall time depends on response length and content. This run measured speed and acceptance only. For separate quality measurements, see the [paired evaluation](../quality/scores.csv).
+The 16 original [prompts](https://github.com/Keith-CY/amd-ai-bench/blob/71357d1/linux/workloads.py) represent examples of each task. Repeats measure run-to-run variation on the same inputs. No pair had identical response hashes. With natural stopping, wall time depends on response length and content. This run measured speed and acceptance only. For separate quality measurements, see the [paired evaluation](../quality/scores.csv).
 
-The measurement window lasted 56 minutes and 2 seconds including setup and warm-ups. Request timings exclude both. The runner used one slot, temperature zero, thinking disabled and no prompt reuse. See the [protocol](../../../linux/README.md) and run `python3 -I tools/verify_data.py` from the repository root to reproduce the consistency checks.
+The measurement window lasted 56 minutes and 2 seconds including setup and warm-ups. Request timings exclude both. The runner used one slot, temperature zero, thinking disabled and no prompt reuse. The [protocol](https://github.com/Keith-CY/amd-ai-bench/blob/71357d1/linux/README.md) and the consistency checks (`tools/verify_data.py`) are in commit 71357d1.

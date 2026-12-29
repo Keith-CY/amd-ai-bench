@@ -22,9 +22,9 @@
               ./src
               ./data/fonts
               ./data/quality/v1.json
-              ./localbench/models.json
-              ./localbench/engines.json
-              ./localbench/runtimes.json
+              ./registry/models.json
+              ./registry/engines.json
+              ./registry/runtimes.json
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;

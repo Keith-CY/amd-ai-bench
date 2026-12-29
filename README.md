@@ -52,7 +52,7 @@ To measure a server you already run (Ollama, FastFlowLM, LM Studio, vLLM, your o
 |---|---|
 | System | Linux on x86-64. Measuring needs an AMD machine; building the arena, `aab summary` and `aab demo` work anywhere. |
 | GPU, Vulkan | Any Radeon the Vulkan driver exposes. |
-| GPU, ROCm | Families with a pinned ROCm runtime in [`localbench/runtimes.json`](localbench/runtimes.json): today gfx1151 (Radeon 8050S and 8060S, Ryzen AI Max). Another runtime can be passed with `--rocm-runtime`. |
+| GPU, ROCm | Families with a pinned ROCm runtime in [`registry/runtimes.json`](registry/runtimes.json): today gfx1151 (Radeon 8050S and 8060S, Ryzen AI Max). Another runtime can be passed with `--rocm-runtime`. |
 | NPU | Ryzen AI, through a server you start, such as FastFlowLM, measured with `--endpoint`. |
 | CPU | A llama.cpp build of your own with `--engine-backend cpu`, or any server with `--endpoint`. |
 | Tested on | Ryzen AI Max 390 with Radeon 8050S, Ubuntu 26.04, kernel 7.0. Results from other machines are welcome: see below. |
@@ -80,6 +80,6 @@ Open a pull request that adds that file to `submissions/` on the [`arena-data`](
 
 - [Commands](docs/commands.md): every command and test, other ways to install, your own models and engines, replaying recorded requests, `aab pair` and `aab compare`.
 - [What a run looks like](docs/dashboard.md): the plan page, the live dashboard and its themes, the summary and the share card.
-- [Earlier measurements and the Python runners](docs/earlier-measurements.md): Windows against Ubuntu, Q4 against Q8, MTP by workload, and the scripts that made them.
-- [`localbench/`](localbench/README.md): the Python prototype of the same core; the Rust tool reads its registry files.
+- [Earlier measurements](docs/earlier-measurements.md): Windows against Ubuntu, Q4 against Q8, MTP by workload, made before this tool.
+- [`registry/`](registry): the pinned engines, models and ROCm runtimes the tool is built with.
 - [`data/`](data/README.md): the audited tables behind the earlier measurements.

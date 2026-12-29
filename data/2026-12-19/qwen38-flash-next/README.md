@@ -26,7 +26,7 @@ The three 256K trials each processed 262,144 tokens with no prefix hits or trunc
 
 1. Use the [four UD-IQ4_XS shards](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/tree/f5d175de2cf7f720d45d6064019a81fcf056e986/UD-IQ4_XS) and the Ubuntu Vulkan build of [llama.cpp b13304](https://github.com/ggml-org/llama.cpp/releases/tag/b13304). Check the file sizes and digests against [metadata.json](metadata.json).
 2. Start a private, single-slot `llama-server` with the first shard, `common_args` and the matching server entry's `-c`, `--timeout` and `extra_args`. The first three lengths shared an 18,432-token slot. Restart the server for each subsequent length. The recorded configuration uses memory mapping, lazy loading, FP16 K/V and 49/49 layers on the GPU.
-3. Build token IDs using the synthetic records and task from [make_prompts](../../../linux/context.py). Select only the lengths in the table. The count includes the template. Check a short arithmetic answer and warm up each server with 512 input and 32 output tokens. Exclude both requests from the results.
+3. Build token IDs using the synthetic records and task from [make_prompts](https://github.com/Keith-CY/amd-ai-bench/blob/71357d1/linux/context.py). Select only the lengths in the table. The count includes the template. Check a short arithmetic answer and warm up each server with 512 input and 32 output tokens. Exclude both requests from the results.
 4. At each length, send three consecutive streaming `/completion` requests using the token IDs and the output limit above. Use temperature 0, seed 8050, `return_tokens=true`, `ignore_eos=true` and `cache_prompt=false`. Reject truncation, cache hits, draft tokens or a length mismatch. The historical launchers used the same task as the Qwen4 sweep with a separate model and server configuration.
 
 ## Audit trail
@@ -36,4 +36,4 @@ The three 256K trials each processed 262,144 tokens with no prefix hits or trunc
 - [telemetry.csv](telemetry.csv) contains 5,112 memory samples. Time is relative to each batch. Input and repeat labels are blank for the shared short trace. The long trace includes only samples labeled with a measured request, with gaps during server setup and warm-up. Sampling boundaries may include brief transitions.
 - [metadata.json](metadata.json) records the environment, weight and executable archive digests, launcher fingerprints, prompt hashes, startup outcomes and context settings.
 
-Run `python3 -I tools/verify_data.py` from the repository root to audit the tables offline.
+The tables were audited offline with `tools/verify_data.py`, which is in [commit 71357d1](https://github.com/Keith-CY/amd-ai-bench/blob/71357d1/tools/verify_data.py).

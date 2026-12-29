@@ -9,14 +9,14 @@ homepage = "https://arena.lapla.si/amd/"
 readme = "README.md"
 keywords = ["benchmark", "amd", "llm", "rocm", "vulkan"]
 categories = ["command-line-utilities"]
-# Only what the binary is built from; the measurement tables and older runners stay in the repository.
+# Only what the binary is built from; the measurement tables stay in the repository.
 include = [
     "/src/**",
     "/data/fonts/*",
     "/data/quality/v1.json",
-    "/localbench/models.json",
-    "/localbench/engines.json",
-    "/localbench/runtimes.json",
+    "/registry/models.json",
+    "/registry/engines.json",
+    "/registry/runtimes.json",
     "/README.md",
     "/LICENSE",
 ]

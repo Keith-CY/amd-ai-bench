@@ -1,6 +1,6 @@
 # Measurement notes
 
-These are historical runs on one Ryzen AI Max 390 / Radeon 8050S system. Folder dates label the reporting batches in Japan time. They do not identify individual start times. The public scripts consolidate fixes made during the runs, including Windows ROCm library discovery and Linux main-model offload checks. They reproduce the protocols and are not byte-for-byte copies of every historical launcher.
+These are historical runs on one Ryzen AI Max 390 / Radeon 8050S system, made with the Python runners that came before the Rust tool. Folder dates label the reporting batches in Japan time. They do not identify individual start times. The runners, and the scripts that built and checked these tables, were removed on 30 December 2026; the last commit that has them is [71357d1](https://github.com/Keith-CY/amd-ai-bench/tree/71357d1).
 
 ## Windows and Ubuntu
 
@@ -51,7 +51,7 @@ The public set uses 20 WikiSQL queries, 20 CRUXEval-O items, 20 GSM8K problems, 
 
 - [questions.csv](2026-12-17/quality/questions.csv) stores one row per pair, keyed by suite and ID. The table includes input counts, limits, outcomes, response lengths, stop reasons and hashes of questions. It omits the full prompts and answers.
 - [scores.csv](2026-12-17/quality/scores.csv) includes alternative scoring for Python last-line values and retrieval array values. `exact_p` is the two-sided exact binomial test on discordant pairs. The small sample does not establish a general quality winner or equivalence.
-- [public_manifest.json](2026-12-17/quality/public_manifest.json) records revisions, selection rules, source IDs and hashes. Use [prepare.py](../linux/quality/prepare.py) to build the public questions locally from their upstream sources. The original providers retain their own terms.
+- [public_manifest.json](2026-12-17/quality/public_manifest.json) records revisions, selection rules, source IDs and hashes. The original providers retain their own terms.
 
 ## MTP by workload
 
@@ -65,4 +65,4 @@ The 256K input used a 264,192-token YaRN window and peaked at 69.444 GiB on the 
 
 ## Verification
 
-Run `python3 -I tools/verify_data.py` from the repository root to check row counts, paired scores, workload medians, draft arithmetic, per-group rates, input lengths, telemetry alignment, Flash-Next timing ranges and memory peaks, and model digests. Offline verification checks the released tables against one another. It does not rerun inference or regrade withheld model answers.
+The tables were checked against one another by `tools/verify_data.py` (row counts, paired scores, workload medians, draft arithmetic, per-group rates, input lengths, telemetry alignment, Flash-Next timing ranges and memory peaks, and model digests), which is in commit 71357d1. That check did not rerun inference or regrade withheld model answers.

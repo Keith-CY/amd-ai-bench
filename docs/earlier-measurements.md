@@ -1,10 +1,10 @@
-# Earlier measurements and the Python runners
+# Earlier measurements
 
-Before the Rust tool, this repository held a set of Windows and Ubuntu runners and the measurements made with them. They are kept here, with their data.
+Before the Rust tool, this repository held a set of Windows and Ubuntu runners written in Python. The measurements made with them are kept here, with their data. The runners were removed on 30 December 2026; the last commit that has them is [71357d1](https://github.com/Keith-CY/amd-ai-bench/tree/71357d1).
 
 ## Radeon 8050S measurements
 
-Single-machine measurements of Qwen4-35B-A3B and Qwen3.8-Flash-Next on an AMD Ryzen AI Max 390 with Radeon 8050S graphics, 128 GB of unified memory and a 96 GiB graphics allocation. The repository contains the Windows v3.1 tools, the Ubuntu runners, and [audited measurement tables](../data/README.md). All runners write results locally.
+Single-machine measurements of Qwen4-35B-A3B and Qwen3.8-Flash-Next on an AMD Ryzen AI Max 390 with Radeon 8050S graphics, 128 GB of unified memory and a 96 GiB graphics allocation. The [audited measurement tables](../data/README.md) are in `data/`.
 
 ## What we measured
 
@@ -25,51 +25,6 @@ With UD-IQ4_XS on Vulkan and MTP off, decode fell from **29.28 tokens/s at 512 i
 
 [Seven input sizes and measurement protocol](../data/2026-12-19/qwen38-flash-next/README.md) · [21 requests](../data/2026-12-19/qwen38-flash-next/requests.csv) · [Summary](../data/2026-12-19/qwen38-flash-next/summary.csv)
 
-## Windows
+## What the tables leave out
 
-For the Qwen4 suite, download the [source ZIP](https://github.com/Keith-CY/amd-ai-bench/archive/refs/heads/main.zip), extract the entire folder to a writable location and double-click a numbered launcher. The original file names, cache locations and v3.1 protocol are preserved. Run one test at a time on AC power.
-
-| Launcher | Scope |
-| --- | --- |
-| `1-GPU.cmd` | Vulkan clpeak only. No model weights. |
-| `2-All.cmd` | Full 35-group suite. About 80 GB of downloads on a fresh setup. |
-| `3-TPS.cmd` | Inspect previous HIP EP timings or run an offline follow-up from the cache. |
-| `4-llama.cmd` | llama.cpp with both Vulkan and ROCm, including plain, MTP and DFlash2. |
-| `5-HIP.cmd` | AMD HIP EP with ONNX INT4, including sustained and batch tests. |
-| `6-Vulkan.cmd` | Only the llama.cpp Vulkan groups. |
-| `7-ROCm.cmd` | Only the llama.cpp ROCm groups. |
-
-The launcher uses 64-bit Python 3.10+ or a verified portable interpreter. [Windows instructions](../README.txt) · [Timing details](../TPS-README.txt)
-
-## Ubuntu
-
-For the Qwen4 suite, use a regular account with GPU access and Python 3.12+. The runner checks for this CPU and GPU configuration. See [setup, cache reuse and run controls](../linux/README.md) before the first download.
-
-~~~sh
-# One-time online setup for the Q4/Q8 runs. Skip if already staged.
-python3 -I -u linux/assets.py fetch
-# Verify the local models and engine, then run the offline workload comparison.
-python3 -I -u linux/assets.py check
-python3 -I -u linux/scenarios.py
-~~~
-
-On a Mac you can build a standalone SSH launcher from the checkout. The Ubuntu machine needs the staged cache and an existing trusted SSH connection. Replace `user@host` with the Ubuntu login.
-
-~~~sh
-python3 tools/build_launcher.py
-bash GEEKOM-Workloads.command user@host
-~~~
-
-The launcher retrieves the local HTML report and CSV files, verifies the ZIP checksum and stores everything under `~/Downloads/GEEKOM-8050S/`. Running the same command again reconnects or fetches the last result.
-
-## Reproduce or audit
-
-The scripts use the Python standard library. No GPU or model downloads are needed for these checks. Run the Unix-specific tests on Linux. The HTTP fixture needs permission to bind a loopback port and the native ABI fixture needs a C compiler on Linux.
-
-~~~sh
-python3 -I tools/verify_data.py
-python3 -I linux/test_scenarios.py
-python3 -m unittest discover -s tests
-~~~
-
-The public tables omit raw answers, user and host identifiers, full logs, and third-party question bodies. Model files and downloaded datasets remain in local caches. The [source manifest](../linux/quality/sources.json) records the upstream revisions and hashes. Review new results before publishing them. Local archives can include device information and diagnostic logs.
+The public tables omit raw answers, user and host identifiers, full logs, and third-party question bodies. The upstream revisions and hashes of the question sources are in [public_manifest.json](../data/2026-12-17/quality/public_manifest.json).

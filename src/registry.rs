@@ -176,12 +176,12 @@ struct Models {
 }
 
 pub fn engine() -> Engine {
-    let doc: Engines = serde_json::from_str(include_str!("../localbench/engines.json")).expect("engines.json");
+    let doc: Engines = serde_json::from_str(include_str!("../registry/engines.json")).expect("engines.json");
     doc.engines[ENGINE].clone()
 }
 
 pub fn models() -> BTreeMap<String, Model> {
-    let doc: Models = serde_json::from_str(include_str!("../localbench/models.json")).expect("models.json");
+    let doc: Models = serde_json::from_str(include_str!("../registry/models.json")).expect("models.json");
     doc.models
 }
 

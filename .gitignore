@@ -1,14 +1,9 @@
 # Local downloads and temporary workspaces
 /downloads/
 /runtime-*/
-/bench-tools-*/
-/Qwen4-AMD-INT4/
 *.part
 *.writing
 *.zip
-*.exe
-*.dll
-*.onnx
 *.safetensors
 *.gguf
 *.bin
@@ -19,18 +14,13 @@
 *.log
 *.csv
 
-# Python and local editor state
-__pycache__/
-*.py[cod]
-.venv/
+# Local editor state
 .env
 .env.*
 .vscode/
 .idea/
 .DS_Store
-Thumbs.db
 /Qwen4-GGUF/
-/TPS-8050S-*.json
 *.jsonl
 
 # Only the audited snapshots are tracked.
@@ -39,8 +29,6 @@ Thumbs.db
 !/data/2026-12-17/quality/*.csv
 !/data/2026-12-17/workloads/*.csv
 !/data/2026-12-19/qwen38-flash-next/*.csv
-/GEEKOM-Workloads.command
-/.ruff_cache/
 
 # Rust build output
 /target/

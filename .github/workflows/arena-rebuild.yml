@@ -3,7 +3,7 @@ name: arena-rebuild
 on:
   push:
     branches: [main]
-    paths: ["src/**", "Cargo.toml", "Cargo.lock", "localbench/*.json"]
+    paths: ["src/**", "Cargo.toml", "Cargo.lock", "registry/*.json"]
 permissions:
   actions: write
 jobs:

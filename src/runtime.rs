@@ -38,7 +38,7 @@ struct Runtimes {
 }
 
 pub fn runtimes() -> Vec<Runtime> {
-    let doc: Runtimes = serde_json::from_str(include_str!("../localbench/runtimes.json")).expect("runtimes.json");
+    let doc: Runtimes = serde_json::from_str(include_str!("../registry/runtimes.json")).expect("runtimes.json");
     doc.runtimes
 }
 
