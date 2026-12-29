@@ -193,7 +193,9 @@ mod tests {
         let ports: Vec<(u16, &str, &str)> = closed.iter().map(|&p| (p, "nothing", "/v1")).collect();
         let begun = Instant::now();
         let probes = scan(&ports);
-        assert!(begun.elapsed() < Duration::from_millis(500), "{:?}", begun.elapsed());
+        // Closed ports refuse at once; the bound only catches a scan that waits for answers
+        // (FIRST_ANSWER is 1.5 s), with room for a machine busy with other tests.
+        assert!(begun.elapsed() < Duration::from_millis(1000), "{:?}", begun.elapsed());
         assert!(probes.len() == 7 && probes.iter().all(|p| !p.open && p.found.is_none()));
     }
 }

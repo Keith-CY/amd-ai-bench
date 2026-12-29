@@ -23,12 +23,13 @@ const MIN_REQUESTS: u64 = 3;
 
 /// Write the submission file for a finished run folder. Nothing is uploaded.
 pub fn prepare(folder: &Path) -> Result<std::path::PathBuf> {
-    let mut doc: Value = serde_json::from_str(&fs::read_to_string(folder.join("result.json"))?)?;
+    let mut doc: Value = serde_json::from_str(&fs::read_to_string(folder.join("result.json")).with_context(|| format!("no result.json in {}", folder.display()))?)?;
     let requests = folder.join("requests.jsonl");
+    let lines = fs::read_to_string(&requests).with_context(|| format!("no requests.jsonl in {}", folder.display()))?.lines().count();
     doc["submission"] = json!({
         "schema": SCHEMA,
         "requests_sha256": engine::sha256_file(&requests)?,
-        "request_count": fs::read_to_string(&requests)?.lines().count(),
+        "request_count": lines,
     });
     validate(&doc)?;
     let out = folder.join(file_name(&doc));
@@ -64,7 +65,7 @@ fn reproduce(doc: &Value, records: &Path) -> Result<()> {
     if doc["submission"]["requests_sha256"].as_str() != Some(engine::sha256_file(records)?.as_str()) {
         bail!("the request records are not the ones the submission was made from");
     }
-    let rows: Vec<Value> = fs::read_to_string(records)?.lines().filter(|l| !l.trim().is_empty()).map(serde_json::from_str).collect::<std::result::Result<_, _>>()?;
+    let rows: Vec<Value> = fs::read_to_string(records).with_context(|| format!("cannot read {}", records.display()))?.lines().filter(|l| !l.trim().is_empty()).map(serde_json::from_str).collect::<std::result::Result<_, _>>()?;
     for c in doc["cells"].as_array().into_iter().flatten().filter(|c| c["status"] != "failed") {
         let label = format!("{}/{}", c["model"].as_str().unwrap_or(""), c["backend"].as_str().unwrap_or(""));
         let mut v: Vec<f64> = rows.iter().filter(|r| r["cell"] == label.as_str() && r["tier"] == RANKED_TIER && r["ok"] == true && r["warmup"] != true && r["concurrency"].is_null()).filter_map(|r| r["output_token_throughput_per_user"].as_f64()).collect();
@@ -262,7 +263,7 @@ pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
     let output = &output.join(site::SECTION);
     fs::create_dir_all(output.join("runs"))?;
     let verified: Vec<String> = fs::read_to_string(input.join("verified.txt")).unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
-    let mut files: Vec<_> = fs::read_dir(input)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    let mut files: Vec<_> = fs::read_dir(input).with_context(|| format!("cannot read the folder {}", input.display()))?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
     files.sort();
     let (mut rows, mut failed, mut rejected, mut accepted) = (Vec::new(), Vec::new(), Vec::new(), 0usize);
     let (mut pages, mut ids) = (BTreeSet::new(), BTreeSet::new());

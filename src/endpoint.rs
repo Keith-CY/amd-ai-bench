@@ -29,7 +29,7 @@ const TASK: &str = "\n\nIgnore the list above. Write a very long story about a l
 pub struct Target {
     pub port: u16,
     pub profile: Profile,
-    /// Short engine name shown as the backend: ollama, vllm, lmstudio, llama.cpp, openai-compatible.
+    /// Short engine name shown as the backend: ollama, vllm, sglang, lmstudio, llama.cpp, openai-compatible.
     pub engine: String,
     pub version: Option<String>,
     pub model: String,
@@ -100,6 +100,10 @@ fn identify(port: u16, prefix: &str) -> (String, Option<String>) {
     }
     if get(port, "/api/v0/models").is_some_and(|v| v["data"].is_array()) {
         return ("lmstudio".into(), None);
+    }
+    // SGLang also answers /version, so it is asked first by an address of its own.
+    if let Some(v) = get(port, "/get_server_info").filter(|v| v["model_path"].is_string() || v["tp_size"].is_number()) {
+        return ("sglang".into(), text(&v["version"]));
     }
     if let Some(v) = get(port, "/version").filter(|v| v["version"].is_string()) {
         return ("vllm".into(), text(&v["version"]));
@@ -184,9 +188,10 @@ pub fn discover(url: &str, model: Option<&str>, name: Option<&str>) -> Result<Ta
             engine.push_str("-rocm");
         }
     }
-    // FastFlowLM 1.0.17 and Loom honour these two: without them the model thinks before it
-    // answers and a reply stops where the model ends it, so replies are not of the asked length.
-    let keep = if engine.starts_with("fastflowlm") || engine.starts_with("loom") { vec!["ignore_eos", "chat_template_kwargs"] } else { Vec::new() };
+    // FastFlowLM 1.0.17, Loom, vLLM and SGLang honour these two: without them the model thinks
+    // before it answers and a reply stops where the model ends it, so replies are not of the
+    // asked length and are not counted.
+    let keep = if ["fastflowlm", "loom", "vllm", "sglang"].iter().any(|e| engine.starts_with(e)) { vec!["ignore_eos", "chat_template_kwargs"] } else { Vec::new() };
     let engine = name.map_or(engine, |n| n.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).take(24).collect::<String>().to_lowercase());
     if engine.is_empty() {
         bail!("--endpoint-name needs letters or digits");

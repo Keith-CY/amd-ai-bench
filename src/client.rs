@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader};
-use std::sync::OnceLock;
+use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
 /// How requests are shaped for the server being measured. The default is the llama.cpp server
@@ -32,15 +32,16 @@ impl Default for Profile {
     }
 }
 
-static PROFILE: OnceLock<Profile> = OnceLock::new();
+static PROFILE: RwLock<Option<Profile>> = RwLock::new(None);
 
-/// Set once, before any request, when the run measures a server it did not start.
+/// Set before the requests to a server the run did not start; set again for the next server,
+/// and back to the default after the last.
 pub fn set_profile(p: Profile) {
-    let _ = PROFILE.set(p);
+    *PROFILE.write().unwrap_or_else(|e| e.into_inner()) = Some(p);
 }
 
 pub fn profile() -> Profile {
-    PROFILE.get().cloned().unwrap_or_default()
+    PROFILE.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
 }
 
 /// Fields only the llama.cpp server understands. Some servers reject unknown fields.

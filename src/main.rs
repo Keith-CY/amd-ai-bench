@@ -1072,7 +1072,7 @@ fn main() -> Result<()> {
             outcome?
         }
         Cmd::Report { folder } => {
-            let doc: Value = serde_json::from_str(&fs::read_to_string(folder.join("result.json"))?)?;
+            let doc: Value = serde_json::from_str(&fs::read_to_string(folder.join("result.json")).with_context(|| format!("no result.json in {}", folder.display()))?)?;
             fs::write(folder.join("report.html"), report::render(&doc))?;
             println!("{}", folder.join("report.html").display());
         }
