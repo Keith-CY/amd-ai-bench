@@ -234,7 +234,7 @@ pub struct ServerParams {
 }
 
 /// A drafting file given to the server: what is recorded of it, and where it is, which is not.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Draft {
     pub name: String,
     pub size: u64,

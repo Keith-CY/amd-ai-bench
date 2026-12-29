@@ -194,13 +194,14 @@ struct RunArgs {
     /// Put the tensors whose name matches this pattern on the GPU, by llama.cpp's --override-tensor,
     /// e.g. per_layer_token_embd for the n-gram table that Qwen4-Exp models otherwise keep in system
     /// memory. The model must have a tensor that matches. Results are filed apart from the fixed
-    /// configuration, so the arena does not take them
+    /// configuration, and the arena ranks them in its fastest reachable column
     #[arg(long, value_name = "PATTERN")]
     tensors_on_gpu: Option<String>,
     /// Draft tokens with this multi-token prediction head, by llama.cpp's --spec-type draft-mtp: a
     /// GGUF file with only the model's MTP layers, such as the mtp-*.gguf published beside a model.
     /// The cell records the file's name, size and checksum and how many drafted tokens were kept.
-    /// Results are filed apart from the fixed configuration, so the arena does not take them
+    /// Results are filed apart from the fixed configuration, and the arena ranks them in its fastest
+    /// reachable column
     #[arg(long, value_name = "FILE")]
     draft_mtp: Option<PathBuf>,
     /// Extra tests, comma separated: context (long inputs, sent a first time and again), sustained (ten-minute

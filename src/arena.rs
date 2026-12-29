@@ -120,13 +120,7 @@ pub fn validate(doc: &Value) -> Result<()> {
         } else if !own_model(c) && registry::model(c["model"].as_str().unwrap_or(""))?.is_embedding() {
             bail!("{name}: an embedding model cannot be a chat cell");
         }
-        // A placement asked for changes the result, a failure included, whatever the engine.
-        if c["tensors_on_gpu"].is_object() || c["identity"]["server"]["tensors_on_gpu"].is_string() {
-            bail!("{name}: measured with --tensors-on-gpu; the arena compares the engine's own placement");
-        }
-        if c["identity"]["server"]["draft"].is_object() {
-            bail!("{name}: measured with --draft-mtp; the arena compares the fixed configuration, which drafts nothing");
-        }
+        // Drafting and changed settings are ranked in a column of their own; see `column`.
         if c["status"] == "failed" {
             if c["failure"].as_str().map_or(true, str::is_empty) {
                 bail!("{name}: a failed cell must say why");
@@ -161,9 +155,18 @@ pub fn validate(doc: &Value) -> Result<()> {
             continue;
         }
         // The board compares machines, so every row must be the same request against the same
-        // settings. The digest is recomputed from the pinned registry and the default settings.
-        let default = registry::identity(c["identity"]["gpu"].as_str().unwrap_or(""), c["backend"].as_str().unwrap_or(""), c["model"].as_str().unwrap_or(""), &registry::ServerParams::default())?;
-        if c["digest"].as_str() != Some(registry::digest(&default).as_str()) {
+        // settings. The digest is recomputed from the pinned registry and the default settings,
+        // with only what the tuned column allows taken from the cell: drafting, tensors put on
+        // the GPU and another ROCm distribution.
+        let s = &c["identity"]["server"];
+        let mut params = registry::ServerParams { tensors_on_gpu: s["tensors_on_gpu"].as_str().map(String::from), ..Default::default() };
+        if s["draft"].is_object() {
+            params.draft = Some(serde_json::from_value(s["draft"].clone()).with_context(|| format!("{name}: the drafting file is not described"))?);
+            params.speculation = s["speculation"].as_str().unwrap_or("").to_string();
+        }
+        let mut expected = registry::identity(c["identity"]["gpu"].as_str().unwrap_or(""), c["backend"].as_str().unwrap_or(""), c["model"].as_str().unwrap_or(""), &params)?;
+        expected.rocm_runtime = c["identity"]["rocm_runtime"].as_str().map(String::from);
+        if c["digest"].as_str() != Some(registry::digest(&expected).as_str()) {
             bail!("{name}: not measured with the default settings and pinned files");
         }
         let tier = &c["single"][RANKED_TIER];
@@ -172,6 +175,43 @@ pub fn validate(doc: &Value) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The column of the board a cell is ranked in: `fixed`, the configuration every machine runs
+/// alike with nothing drafted, or `tuned`, the fastest a machine reached with drafting or with
+/// settings changed from it. Loom drafts unless its package or the run says it does not.
+pub fn column(c: &Value) -> &'static str {
+    if tuning(c).is_empty() {
+        "fixed"
+    } else {
+        "tuned"
+    }
+}
+
+/// What a cell changed from the fixed configuration, in a few words each; empty for none.
+pub fn tuning(c: &Value) -> Vec<String> {
+    let (id, s, e) = (&c["identity"], &c["identity"]["server"], &c["evidence"]);
+    let mut out = Vec::new();
+    let kept = e["draft_accepted_share"].as_f64().map_or(String::new(), |k| format!(", {:.0}% kept", k * 100.0));
+    if s["draft"].is_object() {
+        out.push(format!("MTP drafting{kept}"));
+    } else if c["backend"].as_str().unwrap_or("").starts_with("loom") {
+        let depth = s["draft_depth"].as_u64().or_else(|| s["package"]["card_draft_depth"].as_u64());
+        match depth {
+            Some(0) => {}
+            Some(d) => out.push(format!("drafting up to {d} tokens{kept}")),
+            None => out.push(format!("Loom's own drafting{kept}")),
+        }
+    } else if e["drafted_tokens"].as_u64().is_some_and(|n| n > 0) {
+        out.push(format!("drafting{kept}"));
+    }
+    if let Some(p) = c["tensors_on_gpu"]["pattern"].as_str().or(s["tensors_on_gpu"].as_str()) {
+        out.push(format!("tensors {p} on the GPU"));
+    }
+    if let Some(r) = id["rocm_runtime"].as_str() {
+        out.push(format!("ROCm {}", r.split(' ').next().unwrap_or(r)));
+    }
+    out
 }
 
 /// Median numbers of every request size and client count of a cell, for the compare view.
@@ -236,7 +276,7 @@ fn safe(s: &str, max: usize) -> String {
 fn flag_outliers(rows: &mut [Value]) {
     const MIN_GROUP: usize = 3;
     const TOLERANCE: f64 = 0.25;
-    let key = |r: &Value| format!("{}|{}|{}|{}", r["gpu"], r["system"], r["model"], r["backend"]);
+    let key = |r: &Value| format!("{}|{}|{}|{}|{}", r["gpu"], r["system"], r["model"], r["backend"], r["column"]);
     let mut groups: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
     for r in rows.iter() {
         if let Some(v) = r["tokens_per_second"].as_f64() {
@@ -311,6 +351,11 @@ pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
                 "page": format!("runs/{page}.html"), "verified": verified.contains(&name), "reproducible": reproducible, "preset": doc["preset"], "machine": machine,
             });
             let mut row = common.clone();
+            row["column"] = json!(column(c));
+            let changed = tuning(c);
+            if !changed.is_empty() {
+                row["tuning"] = json!(changed);
+            }
             if c["status"] == "failed" {
                 row["failure"] = c["failure"].clone();
                 failed.push(row);
@@ -430,6 +475,8 @@ mod tests {
         let index = fs::read_to_string(output.join("amd/index.html")).unwrap();
         assert!(index.contains("brand-new-model:latest") && index.contains("55.0"));
         assert!(!index.to_lowercase().contains("unverified") && !index.contains("external_engine"));
+        // Two columns: the fixed configuration, ranked, and the fastest reachable, empty here.
+        assert!(index.contains("<ol class=rows id=rows data-col=fixed>") && index.contains("<ol class=rows id=rows-t data-col=tuned></ol>") && index.contains("Nothing here yet."));
         let data = fs::read_to_string(output.join("amd/data.json")).unwrap();
         assert!(data.contains("ollama 0.9.9"));
         let _ = fs::remove_dir_all(&dir);
@@ -513,22 +560,32 @@ mod tests {
         let other = registry::ServerParams { batch: 4096, ..Default::default() };
         tuned["cells"][0]["digest"] = json!(registry::digest(&registry::identity("g", "rocm", "qwen3-8b-q4", &other).unwrap()));
         assert!(validate(&tuned).unwrap_err().to_string().contains("default settings"));
-        // Tensors moved by request are refused even where the digest is not compared: a build of
-        // your own, or a cell that failed.
-        let mut moved = sample(40.0);
-        moved["cells"][0]["engine_source"] = json!("user");
-        moved["cells"][0]["backend"] = json!("llamacpp-b13990-rocm");
-        moved["cells"][0]["tensors_on_gpu"] = json!({"pattern": "x", "tensors": 1, "mib": 1.0, "names": ["x"]});
-        assert!(validate(&moved).unwrap_err().to_string().contains("--tensors-on-gpu"));
-        let mut failed = sample(40.0);
-        failed["cells"][0] = json!({"model": "qwen3-8b-q4", "backend": "vulkan", "status": "failed", "failure": "unsupported", "identity": {"server": {"tensors_on_gpu": "x"}}});
-        assert!(validate(&failed).unwrap_err().to_string().contains("--tensors-on-gpu"));
-        // So are cells that drafted tokens, for the same reason.
+        // Drafting, tensors put on the GPU and another ROCm distribution are accepted when the
+        // digest shows nothing else changed, and ranked in the tuned column.
+        let draft = registry::Draft { name: "mtp.gguf".into(), size: 1, sha256: "c".repeat(64), path: Default::default() };
+        let params = registry::ServerParams { speculation: "draft-mtp".into(), draft: Some(draft.clone()), tensors_on_gpu: Some("x".into()), ..Default::default() };
+        let mut id = registry::identity("g", "rocm", "qwen3-8b-q4", &params).unwrap();
+        id.rocm_runtime = Some("runtime-mine 0123".into());
         let mut drafted = sample(40.0);
-        drafted["cells"][0]["engine_source"] = json!("user");
-        drafted["cells"][0]["backend"] = json!("llamacpp-b13990-rocm");
-        drafted["cells"][0]["identity"]["server"]["draft"] = json!({"name": "mtp.gguf", "size": 1, "sha256": "c"});
-        assert!(validate(&drafted).unwrap_err().to_string().contains("--draft-mtp"));
+        drafted["cells"][0]["identity"] = json!(id);
+        drafted["cells"][0]["digest"] = json!(registry::digest(&id));
+        drafted["cells"][0]["evidence"]["draft_accepted_share"] = json!(0.48);
+        validate(&drafted).unwrap();
+        let c = &drafted["cells"][0];
+        assert_eq!((column(c), tuning(c)), ("tuned", vec!["MTP drafting, 48% kept".to_string(), "tensors x on the GPU".into(), "ROCm runtime-mine".into()]));
+        assert_eq!(column(&sample(40.0)["cells"][0]), "fixed");
+        // Anything else changed alongside is still refused.
+        let mut both = drafted.clone();
+        both["cells"][0]["digest"] = json!(registry::digest(&registry::identity("g", "rocm", "qwen3-8b-q4", &registry::ServerParams { batch: 4096, ..params.clone() }).unwrap()));
+        assert!(validate(&both).unwrap_err().to_string().contains("default settings"));
+        // Loom drafts unless its package or the run says it does not.
+        let loom = |server: Value| json!({"backend": "loom-native", "identity": {"kind": "endpoint", "server": server}, "evidence": {}});
+        assert_eq!(tuning(&loom(json!({}))), ["Loom's own drafting"]);
+        assert_eq!(column(&loom(json!({"package": {"card_draft_depth": 0}}))), "fixed");
+        assert_eq!(column(&loom(json!({"draft_depth": 0, "package": {"card_draft_depth": 2}}))), "fixed");
+        assert_eq!(tuning(&loom(json!({"package": {"card_draft_depth": 2}}))), ["drafting up to 2 tokens"]);
+        // Another server that says it drafted.
+        assert_eq!(tuning(&json!({"backend": "vllm", "identity": {}, "evidence": {"drafted_tokens": 900, "draft_accepted_share": 0.61}})), ["drafting, 61% kept"]);
     }
 
     #[test]

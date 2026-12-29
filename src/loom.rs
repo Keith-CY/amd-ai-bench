@@ -30,7 +30,8 @@ pub fn package(dir: &Path) -> Result<Value> {
     let card_bytes = fs::read(dir.join("model.json")).with_context(|| format!("{} holds no model.json; install a package with loom-fetch first", dir.display()))?;
     let card: Value = serde_json::from_slice(&card_bytes).context("model.json is not JSON")?;
     let id = card["model"]["id"].as_str().filter(|s| !s.trim().is_empty()).context("model.json names no model id")?;
-    let mut out = json!({"id": id, "card_sha256": sha256(&card_bytes)});
+    // How many tokens the card lets Loom draft by default; 0 when it names no drafting.
+    let mut out = json!({"id": id, "card_sha256": sha256(&card_bytes), "card_draft_depth": draft_depth(&card).unwrap_or(0)});
     if let Some(services) = card["services"].as_object() {
         out["services"] = json!(services.keys().collect::<Vec<_>>());
     }
@@ -53,6 +54,15 @@ pub fn package(dir: &Path) -> Result<Value> {
         }
     }
     Ok(out)
+}
+
+/// The largest `draft_depth` anywhere in a card.
+fn draft_depth(v: &Value) -> Option<u64> {
+    match v {
+        Value::Object(m) => m.iter().filter_map(|(k, x)| if k == "draft_depth" { x.as_u64() } else { draft_depth(x) }).max(),
+        Value::Array(a) => a.iter().filter_map(draft_depth).max(),
+        _ => None,
+    }
 }
 
 /// The loom-serve to start: the one given, else one on the PATH, else the newest in a `loom-*`

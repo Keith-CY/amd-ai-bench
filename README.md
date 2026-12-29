@@ -71,11 +71,11 @@ To measure a server you already run (Ollama, FastFlowLM, LM Studio, vLLM, your o
 ## Contribute a result
 
 ~~~sh
-aab run                      # default settings; only those are listed
+aab run                      # default settings: the board's fixed configuration
 aab submit <run folder>      # checks the run and writes one JSON file; uploads nothing
 ~~~
 
-Open a pull request that adds that file to `submissions/` on the [`arena-data`](https://github.com/Keith-CY/amd-ai-bench/tree/arena-data) branch. A check validates it and the arena is rebuilt when it is merged. The file holds the machine's model, firmware, kernel and driver versions and the numbers: no host name, no serial number, no user name. It is plain JSON, so you can read it first.
+Open a pull request that adds that file to `submissions/` on the [`arena-data`](https://github.com/Keith-CY/amd-ai-bench/tree/arena-data) branch. A check validates it and the arena is rebuilt when it is merged. The board has two columns: the fixed configuration, the same settings on every machine with nothing drafted, and the fastest reachable, for runs that draft tokens (`--draft-mtp`, or Loom's own drafting) or change settings (`--tensors-on-gpu`, another ROCm distribution). The file holds the machine's model, firmware, kernel and driver versions and the numbers: no host name, no serial number, no user name. It is plain JSON, so you can read it first.
 
 ## Documentation
 

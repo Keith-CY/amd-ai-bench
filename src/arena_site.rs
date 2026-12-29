@@ -85,6 +85,11 @@ fn marks(r: &Value) -> String {
     s
 }
 
+/// What a result in the tuned column changed from the fixed configuration.
+fn tuned(r: &Value) -> String {
+    r["tuning"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(|t| format!("<span class=\"badge t\">{}</span>", esc(t))).collect()
+}
+
 fn placement(r: &Value) -> String {
     match r["placement"].as_str() {
         Some("full_offload") => "<span class=badge>all on GPU</span>".to_string(),
@@ -186,7 +191,8 @@ pub fn moved(to: &str) -> String {
 
 /// The top of the site: what it is, and one entry for each section with its fastest result.
 pub fn landing(rows: &[Value]) -> String {
-    let mut sorted: Vec<&Value> = rows.iter().collect();
+    // The fastest result and the dial speak for the fixed configuration, as the board's headline does.
+    let mut sorted: Vec<&Value> = rows.iter().filter(|r| st(r, "column") != "tuned").collect();
     sorted.sort_by(by_speed);
     let machines = {
         let mut v: Vec<&str> = rows.iter().map(|r| st(r, "machine")).collect();
@@ -239,8 +245,9 @@ fn row(r: &Value, i: usize, max: f64, board: bool) -> String {
     if board {
         let _ = write!(
             h,
-            " data-id=\"{}\" data-model=\"{}\" data-gpu=\"{}\" data-backend=\"{}\" data-date=\"{}\" data-verified=\"{}\" data-tps=\"{}\" data-ttft=\"{}\" data-peak=\"{}\"",
+            " data-id=\"{}\" data-col=\"{}\" data-model=\"{}\" data-gpu=\"{}\" data-backend=\"{}\" data-date=\"{}\" data-verified=\"{}\" data-tps=\"{}\" data-ttft=\"{}\" data-peak=\"{}\"",
             s("id"),
+            if st(r, "column") == "tuned" { "tuned" } else { "fixed" },
             s("model"),
             s("gpu"),
             s("backend"),
@@ -257,7 +264,7 @@ fn row(r: &Value, i: usize, max: f64, board: bool) -> String {
     } else if !st(r, "kernel").is_empty() {
         let _ = write!(h, "<span class=meta>kernel {}</span>", s("kernel"));
     }
-    let tags = marks(r) + &placement(r);
+    let tags = tuned(r) + &marks(r) + &placement(r);
     if !tags.is_empty() {
         let _ = write!(h, "<span class=tags>{tags}</span>");
     }
@@ -468,7 +475,7 @@ fn card(lead: bool, label: &str, big: &str, unit: &str, text: &str, i: usize) ->
 /// The facts the board can state from its own rows besides the fastest result, which the
 /// headline and the replay already show: the most output with many users, ROCm against Vulkan on the same machine, and
 /// the result that drew the least power. The first of them leads. Empty when there are none.
-fn highlights(rows: &[Value]) -> String {
+fn highlights(rows: &[Value], tuned: &[&Value]) -> String {
     let mut cards: Vec<(bool, String, String, String, String)> = Vec::new();
     let mark = |r: &Value| format!("{}{}", glyph(st(r, "backend")), esc(&backend_name(st(r, "backend"))));
     let mut power = None;
@@ -477,6 +484,13 @@ fn highlights(rows: &[Value]) -> String {
     }
     if let Some((r, p)) = rows.iter().filter_map(|r| Some((r, r["peak_total_tokens_per_second"].as_f64()?))).max_by(|a, b| a.1.total_cmp(&b.1)) {
         cards.push((false, format!("{} · many users", mark(r)), fmt(p), "tokens/s in total".into(), format!("{} serving {} users at once.", esc(st(r, "model")), esc(r["peak_total_clients"].as_str().unwrap_or("several")))));
+    }
+    // The fastest tuned result, against the fastest fixed one of the same model on that machine.
+    if let Some((r, v)) = tuned.iter().filter_map(|r| Some((*r, tps(r)?))).max_by(|a, b| a.1.total_cmp(&b.1)) {
+        let changed = r["tuning"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).collect::<Vec<_>>().join(", ");
+        let base = rows.iter().filter(|x| st(x, "machine") == st(r, "machine") && st(x, "model") == st(r, "model")).filter_map(tps).max_by(f64::total_cmp);
+        let against = base.map_or(String::new(), |b| format!(" The same model on the same machine writes {} in the fixed configuration.", fmt(b)));
+        cards.push((false, format!("{} · fastest reachable", mark(r)), fmt(v), "tokens/s".into(), format!("{} with {}.{against}", esc(st(r, "model")), esc(&changed))));
     }
     // The built-in engine on both channels, same machine and model: the best run of each.
     let mut pairs: BTreeMap<(&str, &str), (f64, f64)> = BTreeMap::new();
@@ -514,27 +528,32 @@ fn pill(name: &str, value: &str, label: &str, checked: bool) -> String {
     format!("<label class=pill><input type=radio name={name} value=\"{}\"{}><span>{}</span></label>", esc(value), if checked { " checked" } else { "" }, esc(label))
 }
 
-pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
+pub fn index(all: &[Value], failed: &[Value], accepted: usize) -> String {
+    // The headline, the replay and the highlights speak for the fixed configuration.
+    let rows: Vec<Value> = all.iter().filter(|r| st(r, "column") != "tuned").cloned().collect();
+    let rows = &rows[..];
+    let mut tuned: Vec<&Value> = all.iter().filter(|r| st(r, "column") == "tuned").collect();
+    tuned.sort_by(by_speed);
     let mut sorted: Vec<&Value> = rows.iter().collect();
     sorted.sort_by(by_speed);
-    let uniq = |k: &str| {
-        let mut v: Vec<&str> = rows.iter().map(|r| st(r, k)).collect();
+    let every = |k: &str| {
+        let mut v: Vec<&str> = all.iter().map(|r| st(r, k)).collect();
         v.sort();
         v.dedup();
         v
     };
-    let machines = uniq("machine").len();
+    let machines = every("machine").len();
     let mut h = head("Board", CSP_SCRIPT, "index.html");
-    let _ = write!(h, "<header class=hero><p class=eyebrow>{SECTION_NAME} · {} · {}", plural(rows.len(), "result"), plural(machines, "machine"));
+    let _ = write!(h, "<header class=hero><p class=eyebrow>{SECTION_NAME} · {} · {}", plural(all.len(), "result"), plural(machines, "machine"));
     // The date is left out on narrow screens, so that the tag stays on one line.
-    if let Some(d) = rows.iter().map(|r| st(r, "date")).max().filter(|d| !d.is_empty()) {
+    if let Some(d) = all.iter().map(|r| st(r, "date")).max().filter(|d| !d.is_empty()) {
         let _ = write!(h, "<span class=dt> · latest {}</span>", esc(d));
     }
     h.push_str("</p>");
     match sorted.first().filter(|r| tps(r).is_some()) {
         Some(top) => {
             let _ = write!(h, "<h1>{} writes {} tokens a second with {}<span class=stop>.</span></h1>{}</header>", esc(st(top, "gpu")), tps(top).map_or("–".into(), fmt), esc(st(top, "model")), race(&sorted));
-            let facts = highlights(rows);
+            let facts = highlights(rows, &tuned);
             if !facts.is_empty() {
                 let _ = write!(h, "<section><h2 class=\"lbl rv\"><span class=lbl-n></span>Highlights</h2>{facts}</section>");
             }
@@ -545,14 +564,22 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
     let _ = write!(
         h,
         "<section id=board><h2 class=\"lbl rv\"><span class=lbl-n></span>The board</h2><p class=note>{} from {}, ranked on one user sending 2,048 tokens and receiving 256. Measured with amd-ai-bench, whose built-in engine is llama.cpp {}; other engines are measured as their owners run them. Results are self-reported unless marked verified. Every row links to its full report.</p>",
-        plural(rows.len(), "result"),
+        plural(all.len(), "result"),
         plural(accepted, "run"),
         esc(&registry::engine().source_tag)
     );
-    // Filters are shown by the script; without it the page is the full ranked list.
-    h.push_str("<form id=f class=\"filters js\" aria-label=\"Filter and sort the board\"><fieldset class=fr><legend class=vh>Model</legend>");
+    // Filters are shown by the script; without it the page is both ranked lists, one after the other.
+    let _ = write!(
+        h,
+        "<form id=f class=\"filters js\" aria-label=\"Filter and sort the board\"><fieldset class=\"fr tabs\"><legend class=vh>Column</legend>\
+<label class=tab><input type=radio name=col value=fixed checked><span>Fixed configuration<em>{}</em></span></label>\
+<label class=tab><input type=radio name=col value=tuned><span>Fastest reachable<em>{}</em></span></label></fieldset>\
+<p class=\"note about\" data-about=fixed>{FIXED_ABOUT}</p><p class=\"note about\" data-about=tuned hidden>{TUNED_ABOUT}</p><fieldset class=fr><legend class=vh>Model</legend>",
+        rows.len(),
+        tuned.len()
+    );
     h.push_str(&pill("model", "", "All models", true));
-    for m in uniq("model") {
+    for m in every("model") {
         h.push_str(&pill("model", m, m, false));
     }
     h.push_str("</fieldset><fieldset class=fr><legend class=vh>Sort by</legend>");
@@ -560,21 +587,26 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
         h.push_str(&pill("sort", k, name, i == 0));
     }
     h.push_str("</fieldset><div class=fr><label class=sel><span class=vh>Engine and channel</span><select name=backend><option value=\"\">All engines</option>");
-    let mut backends = uniq("backend");
+    let mut backends = every("backend");
     backends.sort_by_key(|b| (match *b { "rocm" => 0, "vulkan" => 1, _ => 2 }, *b));
     for b in backends {
         let _ = write!(h, "<option value=\"{}\">{}</option>", esc(b), esc(&backend_name(b)));
     }
     h.push_str("</select></label><label class=sel><span class=vh>GPU</span><select name=gpu><option value=\"\">All GPUs</option>");
-    for g in uniq("gpu") {
+    for g in every("gpu") {
         let _ = write!(h, "<option value=\"{0}\">{0}</option>", esc(g));
     }
-    h.push_str("</select></label><label class=pill><input type=checkbox name=verified><span>Verified only</span></label><button type=button id=reset>Reset</button><span id=count class=count role=status></span></div></form><ol class=rows id=rows>");
+    h.push_str("</select></label><label class=pill><input type=checkbox name=verified><span>Verified only</span></label><button type=button id=reset>Reset</button><span id=count class=count role=status></span></div></form><ol class=rows id=rows data-col=fixed>");
     let max = sorted.first().and_then(|r| tps(r)).unwrap_or(0.0);
     for (i, r) in sorted.iter().enumerate() {
         h.push_str(&row(r, i, max, true));
     }
-    h.push_str("</ol><p class=note id=empty hidden>No result matches the filters.</p></section>");
+    let _ = write!(h, "</ol><h3 class=\"colh nojs\">Fastest reachable</h3><p class=\"note nojs\">{TUNED_ABOUT}</p><ol class=rows id=rows-t data-col=tuned>");
+    let max = tuned.first().and_then(|r| tps(r)).unwrap_or(0.0);
+    for (i, r) in tuned.iter().enumerate() {
+        h.push_str(&row(r, i, max, true));
+    }
+    let _ = write!(h, "</ol><p class=note id=none data-none=tuned{}>{TUNED_NONE}</p><p class=note id=empty hidden>No result matches the filters.</p></section>", if tuned.is_empty() { "" } else { " hidden" });
     if !failed.is_empty() {
         h.push_str("<section><h2 class=\"lbl rv\"><span class=lbl-n></span>Could not run</h2><p class=note>Combinations that were tried and failed. They are part of the record.</p><ul class=rows>");
         for r in failed {
@@ -591,10 +623,14 @@ pub fn index(rows: &[Value], failed: &[Value], accepted: usize) -> String {
 const ADD: &str = "<section id=add><h2 class=\"lbl rv\"><span class=lbl-n></span>Add a result</h2><div class=add><ol class=steps>\
 <li class=rv><p><b>Run.</b> On the machine, run <code>aab run</code>. The quick preset is enough for a row here; <code>--preset standard</code> adds long inputs, more clients and a sustained load.</p></li>\
 <li class=rv><p><b>Submit.</b> Run <code>aab submit &lt;run folder&gt;</code>. It checks the run, writes the submission file into that folder and prints its name. Nothing is uploaded.</p></li>\
-<li class=rv><p><b>Pull request.</b> Add the file, under the name it was given, to <code>submissions/</code> on the <code>arena-data</code> branch and open a pull request against that branch. Only runs with the default settings are listed. A check validates the file, and the site rebuilds once the pull request is merged.</p></li>\
+<li class=rv><p><b>Pull request.</b> Add the file, under the name it was given, to <code>submissions/</code> on the <code>arena-data</code> branch and open a pull request against that branch. Runs with the default settings are ranked in the fixed configuration; runs that draft tokens or change the settings, in the fastest reachable column. A check validates the file, and the site rebuilds once the pull request is merged.</p></li>\
 </ol><div class=\"aside rv\"><div><span class=lab>In the file</span><p>The machine model, BIOS, kernel and driver versions, and the measurements with a digest of the request records.</p></div>\
 <div><span class=lab>Not in the file</span><p>No host name, no serial number, no user name. It is a plain JSON file, so you can read it before sending it. Everything on the <code>arena-data</code> branch is public.</p></div></div></div>\
 <p class=note>Results are self-reported. A run sent with its per-request records is marked reproducible once the figures have been recomputed from them, and verified only when a maintainer lists its file name in <code>verified.txt</code>. A result far from the others for the same machine is marked as needing review. A combination that failed is listed as failed.</p></section>";
+
+const FIXED_ABOUT: &str = "The same settings on every machine: the built-in engine's defaults, with nothing drafted. Other engines appear as their owners run them, unless they report drafting.";
+const TUNED_ABOUT: &str = "The fastest each machine reached once its owner changed something: drafting tokens ahead with a prediction head, or moving settings away from the defaults. Each row says what changed, and these rows are ranked only among themselves.";
+const TUNED_NONE: &str = "Nothing here yet. A run that drafts tokens, with <code>--draft-mtp</code> or with Loom's own drafting, or that changes the settings, is ranked in this column.";
 
 /// All results of one GPU in one system, so an owner can see what to expect.
 pub fn machines(rows: &[Value], failed: &[Value]) -> String {
@@ -712,7 +748,7 @@ main{counter-reset:sec}
 
 const CSS: &str = r##"
 h1,h2,h3,p,ol,ul,dl,dd,fieldset,figure{margin:0}ol,ul{padding:0;list-style:none}fieldset{border:0;padding:0;min-width:0}
-button,select,input{font:inherit;color:inherit}[hidden]{display:none!important}html:not(.js) .js{display:none!important}
+button,select,input{font:inherit;color:inherit}[hidden]{display:none!important}html:not(.js) .js{display:none!important}html.js .nojs{display:none!important}
 .gl{width:10px;height:10px;flex:none;fill:currentColor}.gl .h{fill:none;stroke:currentColor;stroke-width:1.4}
 main{max-width:var(--max);margin:0 auto;padding:0 var(--m)}
 main>section{padding-top:var(--sec)}
@@ -746,6 +782,16 @@ h3{font-weight:700;font-size:clamp(22px,1.9vw,29px);letter-spacing:-.03em;line-h
 .sel{position:relative;display:inline-flex;max-width:100%}select{-webkit-appearance:none;appearance:none;padding-right:38px;max-width:100%;text-overflow:ellipsis}
 .sel::after{content:"";position:absolute;right:16px;top:50%;width:6px;height:6px;border-right:1.3px solid var(--ink);border-bottom:1.3px solid var(--ink);transform:translateY(-70%) rotate(45deg);pointer-events:none}
 .count{font:400 12px var(--mono);color:var(--mute);margin-left:8px}
+.tabs{gap:0 clamp(16px,2.2vw,32px);flex-wrap:nowrap;box-shadow:inset 0 -1px 0 var(--line)}
+.tab{position:relative;display:inline-flex;min-width:0}.tab input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.tab span{display:inline-flex;align-items:baseline;gap:8px;min-height:48px;padding:13px 0 12px;font-size:clamp(15px,.3vw + 13.8px,18px);font-weight:500;letter-spacing:-.01em;color:var(--ink-2);white-space:nowrap;box-shadow:inset 0 0 0 var(--ink);transition:color 150ms var(--e),box-shadow 220ms var(--e)}
+.tab span em{font:400 12px var(--mono);font-style:normal;color:var(--mute);letter-spacing:0}
+.tab:hover span{color:var(--ink)}.tab input:checked+span{color:var(--ink);box-shadow:inset 0 -2px 0 var(--ink)}.tab input:checked+span em{color:var(--ink)}
+.tab input:focus-visible+span{outline:2px solid var(--sig);outline-offset:3px}
+.about{font-size:15px;margin:.2rem 0 .4rem}
+.colh{font-size:clamp(20px,1vw + 14px,26px);font-weight:500;letter-spacing:-.02em;margin:clamp(2.4rem,6vh,3.6rem) 0 .6rem}.colh+.note{margin-bottom:1.6rem}
+#none{margin-top:1.4rem}
+.badge.t{color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
 .rows{position:relative;box-shadow:inset 0 1.5px 0 var(--ink)}
 .rows>li{display:grid;grid-template-columns:34px minmax(0,1.5fr) minmax(0,1.1fr) 120px minmax(0,.9fr) auto;gap:20px;align-items:center;padding:20px 0;box-shadow:inset 0 -1px 0 var(--line)}
 .rows>li.ghost{position:absolute;left:0;right:0;pointer-events:none}
@@ -927,15 +973,19 @@ r.appendChild(k);r.appendChild(t);return r}
 "##;
 
 const JS_INDEX: &str = r##"(function(){
-var f=d.getElementById('f'),list=d.getElementById('rows');if(!f||!list)return;
+var f=d.getElementById('f'),lists=q(d,'ol.rows[data-col]');if(!f||!lists.length)return;
 d.documentElement.classList.add('js');
-var items=q(list,'li'),count=d.getElementById('count'),empty=d.getElementById('empty'),cmp=d.getElementById('cmp'),cmpt=d.getElementById('cmpt'),go=d.getElementById('cmpgo'),boxes=q(d,'input.pk'),E=f.elements;
+var list=lists[0],items=q(list,'li'),count=d.getElementById('count'),empty=d.getElementById('empty'),none=d.getElementById('none'),abouts=q(f,'[data-about]'),cmp=d.getElementById('cmp'),cmpt=d.getElementById('cmpt'),go=d.getElementById('cmpgo'),boxes=q(d,'input.pk'),E=f.elements;
 var still=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches||!list.animate;
 var M={tps:{dir:-1,u:'tokens/s'},ttft:{dir:1,u:'s to first word'},peak:{dir:-1,u:'tokens/s in total'}};
-var KEYS=['model','backend','gpu','sort'];
+var KEYS=['col','model','backend','gpu','sort'];
 function at(e,k){return e.getAttribute('data-'+k)||''}
 function nm(e,k){var v=parseFloat(at(e,k));return isFinite(v)?v:null}
 function apply(move){
+// The two columns are two lists; the filters apply to the one shown.
+var col=E.col.value||'fixed',next=lists.filter(function(l){return at(l,'col')===col})[0]||lists[0],switched=next!==list;
+if(switched){move=false;list=next;items=q(list,'li').filter(function(e){return!e.classList.contains('ghost')})}
+lists.forEach(function(l){l.hidden=l!==list});abouts.forEach(function(p){p.hidden=at(p,'about')!==col});
 var model=E.model.value,backend=E.backend.value,gpu=E.gpu.value,sort=E.sort.value,key=M[sort]?sort:'tps',m=M[key],vis=[],max=0,was=null;
 var lr=null;if(move&&!still){list.classList.add('still');lr=list.getBoundingClientRect();was=items.map(function(e){return e.hidden?null:e.getBoundingClientRect()})}
 items.forEach(function(e){var ok=(!model||at(e,'model')===model)&&(!backend||at(e,'backend')===backend)&&(!gpu||at(e,'gpu')===gpu)&&(!E.verified.checked||at(e,'verified')==='1');e.hidden=!ok;if(ok)vis.push(e)});
@@ -948,7 +998,11 @@ vis.forEach(function(e,i){var v=nm(e,key);list.appendChild(e);
 e.querySelector('.rk').textContent=(i<9?'0':'')+(i+1);e.querySelector('.vn').textContent=v==null?'–':fmt(v);e.querySelector('.vu').textContent=m.u;
 e.querySelector('.ln i').style.transform='scaleX('+(v!=null&&max>0?(v/max).toFixed(4):'0')+')';
 if(i===0)e.classList.add('lead');else e.classList.remove('lead')});
-empty.hidden=vis.length>0;
+if(switched&&!still&&vis.length)list.animate([{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'none'}],{duration:360,easing:'cubic-bezier(.16,1,.3,1)'});
+if(none)none.hidden=!(items.length===0&&at(none,'none')===col);
+// A column with no result has nothing to filter.
+q(f,'.fr').forEach(function(r){if(!r.classList.contains('tabs'))r.hidden=items.length===0});
+empty.hidden=vis.length>0||items.length===0;
 count.textContent=vis.length===items.length?'':vis.length+' of '+items.length+' shown';
 if(was){var H=window.innerHeight,off=function(o){return!o||o.bottom<0||o.top>H};
 // A row that leaves fades where it stood while the others move; one that arrives from out of view
@@ -963,7 +1017,7 @@ e.animate([{transform:'translateY('+dy+'px)',opacity:from?0:1},{transform:'none'
 }
 function set(k,v){var c=E[k],i;if(c.options){for(i=0;i<c.options.length;i++)if(c.options[i].value===v)c.selectedIndex=i}else q(f,'input[name="'+k+'"]').forEach(function(r){if(r.value===v)r.checked=true})}
 function save(){
-var p=[];KEYS.forEach(function(k){var v=E[k].value;if(v&&!(k==='sort'&&v==='tps'))p.push(k+'='+encodeURIComponent(v))});
+var p=[];KEYS.forEach(function(k){var v=E[k].value;if(v&&!(k==='sort'&&v==='tps')&&!(k==='col'&&v==='fixed'))p.push(k+'='+encodeURIComponent(v))});
 if(E.verified.checked)p.push('verified=1');
 try{history.replaceState(null,'',p.length?'#'+p.join('&'):location.pathname+location.search)}catch(e){}
 }
@@ -984,7 +1038,7 @@ function show(v){clearTimeout(show.t);if(v){var was=cmp.hidden;cmp.hidden=false;
 else if(!cmp.hidden){cmp.classList.remove('on');show.t=setTimeout(function(){cmp.hidden=true},still?0:160)}}
 f.addEventListener('submit',function(e){e.preventDefault()});
 f.addEventListener('change',function(){apply(true);save()});
-d.getElementById('reset').addEventListener('click',function(){f.reset();apply(true);save()});
+d.getElementById('reset').addEventListener('click',function(){var c=E.col.value;f.reset();set('col',c);apply(true);save()});
 d.getElementById('cmpx').addEventListener('click',function(){boxes.forEach(function(b){b.checked=false});picked()});
 boxes.forEach(function(b){b.addEventListener('change',picked)});
 window.addEventListener('hashchange',function(){if(location.hash.indexOf('=')>=0){f.reset();load();apply(true)}});
