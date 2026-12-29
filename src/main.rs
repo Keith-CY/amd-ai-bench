@@ -471,7 +471,7 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
                 let params = ServerParams { slots: level, slot_context: 4096, ..Default::default() };
                 let level_id = registry::identity(gpu, backend, model_id, &drafting(ctx, params.clone()))?;
                 let mut entry = json!({"digest": registry::digest(&level_id), "status": "complete"});
-                let run = (|| -> Result<Vec<Record>> {
+                let run = (|| -> Result<load::Level> {
                     let (server, _) = start(ctx, &format!("{tag}-c{level}"), &params)?;
                     let prompt = exact_prompt(server.port, inp, template_overhead(server.port)?, 0)?;
                     let port = server.port;
@@ -480,20 +480,16 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
                     Ok(load::closed_loop(|_, origin| client::judge(ask(port, &prompt, out, None, origin), inp, out), level, plan.level_duration, plan.level_warmup))
                 })();
                 match run {
-                    Ok(rows) => {
-                        let refs: Vec<&Record> = rows.iter().collect();
-                        let agg = metrics::aggregate(&refs);
-                        say!("  {tag} {level} client(s): {:.1} tokens/s in total", agg.output_token_throughput.unwrap_or(0.0));
-                        best = best.max(agg.output_token_throughput.unwrap_or(0.0));
-                        ui::sub(&row, &format!("{:.1}", agg.output_token_throughput.unwrap_or(0.0)));
-                        if let Some(o) = load::outcome(&rows).as_object() {
-                            for (k, v) in o {
-                                entry[k] = v.clone();
-                            }
+                    Ok(measured) => {
+                        let got = measured.entry();
+                        let users = level.to_string();
+                        say!("  {tag} {level} client(s): {} tokens/s in total{}", load::brief(&users, &got), got["detail"].as_str().map_or(String::new(), |d| format!(" ({d})")));
+                        best = best.max(load::total(&users, &got).unwrap_or(0.0));
+                        ui::sub(&row, &load::brief(&users, &got));
+                        for (k, v) in got.as_object().into_iter().flatten() {
+                            entry[k] = v.clone();
                         }
-                        entry["aggregate"] = serde_json::to_value(&agg)?;
-                        entry["interactive_good_fraction"] = json!(metrics::good_fraction(&refs, &metrics::standard()));
-                        records.extend(rows.into_iter().map(|mut r| {
+                        records.extend(measured.rows.into_iter().map(|mut r| {
                             r.tier = Some(format!("{inp}/{out}"));
                             r
                         }));
@@ -525,7 +521,7 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
         cell["efficiency"] = sensors::efficiency(&samples, (from, to), tokens, cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64());
     }
     cell["score"] = json!(score::cell(&cell));
-    if let Some((_, why)) = score::failed_eight(&cell) {
+    if let Some(why) = score::note(&cell) {
         cell["score_note"] = json!(why);
     }
     match outcome {
@@ -643,7 +639,8 @@ fn run_endpoint(a: &RunArgs, url: &str, probe: Value, gpu: String) -> Result<()>
     let out = a.out.clone().unwrap_or_else(|| engine::home().join("runs").join(&run_id));
     fs::create_dir_all(out.join("logs"))?;
     let _locks = engine::exclusive(&a.lock)?;
-    measure_target(a, &target, probe, gpu, &out, run_id, Value::Null)
+    let started = utc_now();
+    measure_target(a, &target, probe, gpu, &out, run_id, started, Value::Null)
 }
 
 /// Start loom-serve on a package, measure it as one endpoint cell, and stop it.
@@ -665,13 +662,15 @@ fn run_loom(a: &RunArgs, dir: &Path, probe: Value, gpu: String) -> Result<()> {
     let out = a.out.clone().unwrap_or_else(|| engine::home().join("runs").join(&run_id));
     fs::create_dir_all(out.join("logs"))?;
     let _locks = engine::exclusive(&a.lock)?;
+    let started = utc_now();
     let (_server, target, extra) = loom::start(dir, &exe, &a.loom_arg, a.loom_draft_depth, &out.join("logs"))?;
-    measure_target(a, &target, probe, gpu, &out, run_id, extra)
+    measure_target(a, &target, probe, gpu, &out, run_id, started, extra)
 }
 
 /// Measure one server as the only cell of a run and write the result. `extra` is added to the
 /// cell's evidence: what the tool saw of a server it started.
-fn measure_target(a: &RunArgs, target: &endpoint::Target, probe: Value, gpu: String, out: &Path, run_id: String, extra: Value) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn measure_target(a: &RunArgs, target: &endpoint::Target, probe: Value, gpu: String, out: &Path, run_id: String, started: String, extra: Value) -> Result<()> {
     client::set_profile(target.profile.clone());
     let unsupported: Vec<&String> = a.tests.iter().filter(|t| !["quality", "context", "shapes"].contains(&t.as_str())).collect();
     if !unsupported.is_empty() {
@@ -692,8 +691,9 @@ fn measure_target(a: &RunArgs, target: &endpoint::Target, probe: Value, gpu: Str
         "schema": "radeon-bench/result/1",
         "run_id": run_id,
         "tool_version": env!("CARGO_PKG_VERSION"),
+        "method_version": load::METHOD,
         "preset": a.preset.name(),
-        "started_utc": utc_now(),
+        "started_utc": started,
         "engine_tag": registry::engine().source_tag,
         "gpu_label": gpu,
         "cells": [cell],
@@ -846,6 +846,7 @@ fn run(mut a: RunArgs) -> Result<()> {
     }
 
     let _locks = engine::exclusive(&a.lock)?;
+    let started = utc_now();
     ui::start(&a.ui, ui::Theme::parse(&a.theme).context("--theme is panel, quiet or score")?, !a.no_live_text);
     let eng = registry::engine();
     let mut cells: Vec<Value> = Vec::new();
@@ -1007,8 +1008,9 @@ fn run(mut a: RunArgs) -> Result<()> {
         "schema": "radeon-bench/result/1",
         "run_id": run_id,
         "tool_version": env!("CARGO_PKG_VERSION"),
+        "method_version": load::METHOD,
         "preset": a.preset.name(),
-        "started_utc": utc_now(),
+        "started_utc": started,
         "engine_tag": own_engine.as_ref().map_or(eng.source_tag.clone(), |e| format!("llama.cpp {}", e.version)),
         "gpu_label": gpu,
         "cells": cells,
@@ -1072,9 +1074,10 @@ fn main() -> Result<()> {
             let _locks = engine::exclusive(&lock)?;
             println!("{}: {} on {}\n{}: {} on {}", names[0], a.shown(), a.engine, names[1], b.shown(), b.engine);
             let loads: Vec<u32> = memory_load.into_iter().filter(|&k| k > 0).collect();
+            let started = utc_now();
             let mut doc = pair::run(&a, &b, (&names[0], &names[1]), &loads, input, reps)?;
             doc["tool"] = json!({"name": env!("CARGO_PKG_NAME"), "version": env!("CARGO_PKG_VERSION")});
-            doc["started_utc"] = json!(utc_now());
+            doc["started_utc"] = json!(started);
             fs::write(out.join("pair.json"), serde_json::to_string_pretty(&doc)?)?;
             let table = pair::table(&doc);
             fs::write(out.join("pair.md"), &table)?;

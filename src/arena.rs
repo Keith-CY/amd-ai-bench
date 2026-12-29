@@ -181,7 +181,8 @@ fn measurements(c: &Value) -> (Value, Value) {
     }
     let mut levels = serde_json::Map::new();
     for (k, v) in c["concurrency"].as_object().into_iter().flatten() {
-        let a = &v["aggregate"];
+        // A level with too few requests has no numbers to compare.
+        let a = if crate::load::total(k, v).is_some() { &v["aggregate"] } else { &Value::Null };
         levels.insert(k.clone(), json!({"total_tokens_per_second": a["output_token_throughput"], "per_user_tokens_per_second": a["output_token_throughput_per_user"]["median"], "first_token_seconds": a["time_to_first_token"]["median"]}));
     }
     (Value::Object(tiers), Value::Object(levels))
@@ -196,7 +197,7 @@ fn facts(doc: &Value, c: &Value) -> Value {
     let gib = |v: &Value| v.as_f64().map(|b| format!("{:.1} GiB", b / (1u64 << 30) as f64));
     let list = |v: &Value| Some(v.as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).filter(|t| !t.is_empty());
     let mut caveats: Vec<String> = e["fused_ops"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter(|m| m.contains("disabled") || m.contains("device CPU")).map(str::to_string).collect();
-    if let Some((_, why)) = crate::score::failed_eight(c) {
+    if let Some(why) = crate::score::note(c) {
         caveats.push(why);
     }
     json!({
@@ -305,7 +306,7 @@ pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
         for c in doc["cells"].as_array().into_iter().flatten() {
             let common = json!({
                 "gpu": doc["gpu_label"], "system": system,
-                "kernel": doc["probe"]["system"]["kernel"], "model": c["model"], "backend": c["backend"], "date": doc["started_utc"].as_str().map(|d| d.chars().take(10).collect::<String>()),
+                "kernel": doc["probe"]["system"]["kernel"], "model": c["model"], "backend": c["backend"], "date": Some(report::started(&doc).chars().take(10).collect::<String>()).filter(|d| d.len() == 10),
                 "page": format!("runs/{page}.html"), "verified": verified.contains(&name), "reproducible": reproducible, "preset": doc["preset"], "machine": machine,
             });
             let mut row = common.clone();
@@ -325,7 +326,7 @@ pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
             row["score"] = json!(crate::score::cell(c));
             row["tokens_per_second_per_watt"] = c["efficiency"]["tokens_per_second_per_watt"].clone();
             row["mean_power_w"] = c["efficiency"]["mean_power_w"].clone();
-            let best = c["concurrency"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((v["aggregate"]["output_token_throughput"].as_f64()?, k.clone()))).max_by(|a, b| a.0.total_cmp(&b.0));
+            let best = c["concurrency"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((crate::load::total(k, v)?, k.clone()))).max_by(|a, b| a.0.total_cmp(&b.0));
             row["peak_total_tokens_per_second"] = json!(best.as_ref().map(|b| b.0));
             row["peak_total_clients"] = json!(best.map(|b| b.1));
             // What the compare view selects by, and what it shows.

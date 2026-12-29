@@ -283,6 +283,22 @@ fn embeddings(doc: &Value) -> String {
     h
 }
 
+/// When a run started. Until method 2 `started_utc` was written as the run finished; the run id
+/// begins with the time the run was asked for, which is used for those runs instead.
+pub fn started(doc: &Value) -> String {
+    let stored = doc["started_utc"].as_str().unwrap_or("").to_string();
+    if doc["method_version"].as_u64().is_some() {
+        return stored;
+    }
+    let id: Vec<char> = doc["run_id"].as_str().unwrap_or("").chars().take(16).collect();
+    let digits = |r: std::ops::Range<usize>| id.get(r).is_some_and(|c| c.iter().all(|c| c.is_ascii_digit()));
+    if id.len() == 16 && digits(0..8) && id[8] == 'T' && digits(9..15) && id[15] == 'Z' {
+        let p = |r: std::ops::Range<usize>| id[r].iter().collect::<String>();
+        return format!("{}-{}-{}T{}:{}:{}Z", p(0..4), p(4..6), p(6..8), p(9..11), p(11..13), p(13..15));
+    }
+    stored
+}
+
 pub fn render(doc: &Value) -> String {
     let cells = doc["cells"].as_array().cloned().unwrap_or_default();
     let mut models: Vec<String> = Vec::new();
@@ -298,7 +314,7 @@ pub fn render(doc: &Value) -> String {
         h,
         "<h1>{}</h1><p class=sub>{} · {} preset · llama.cpp {} · amd-ai-bench {} · run <code>{}</code></p>",
         esc(gpu),
-        esc(doc["started_utc"].as_str().unwrap_or("")),
+        esc(&started(doc)),
         esc(doc["preset"].as_str().unwrap_or("")),
         esc(doc["engine_tag"].as_str().unwrap_or("")),
         esc(doc["tool_version"].as_str().unwrap_or("")),
@@ -429,11 +445,15 @@ pub fn render(doc: &Value) -> String {
             levels.sort();
             levels.dedup();
             let cats: Vec<String> = levels.iter().map(|l| format!("{l} client{}", if *l == 1 { "" } else { "s" })).collect();
-            let pick = |f: &dyn Fn(&Value) -> Option<f64>| -> Vec<(String, Vec<Option<f64>>)> {
-                mine.iter().map(|c| (backend_name(c["backend"].as_str().unwrap_or("")), levels.iter().map(|l| f(&c["concurrency"][l.to_string()])).collect())).collect()
+            let pick = |f: &dyn Fn(&str, &Value) -> Option<f64>| -> Vec<(String, Vec<Option<f64>>)> {
+                mine.iter().map(|c| (backend_name(c["backend"].as_str().unwrap_or("")), levels.iter().map(|l| f(&l.to_string(), &c["concurrency"][l.to_string()])).collect())).collect()
             };
-            h.push_str(&chart(&format!("{m}: total output"), "Tokens per second summed over all clients. Higher is better.", "tokens/s", &cats, &pick(&|v| v["aggregate"]["output_token_throughput"].as_f64())));
-            h.push_str(&chart(&format!("{m}: speed each user sees"), "Median tokens per second per client. Higher is better.", "tokens/s", &cats, &pick(&|v| median(&v["aggregate"]["output_token_throughput_per_user"]))));
+            h.push_str(&chart(&format!("{m}: total output"), "Tokens per second summed over all clients. Higher is better.", "tokens/s", &cats, &pick(&|k, v| crate::load::total(k, v))));
+            h.push_str(&chart(&format!("{m}: speed each user sees"), "Median tokens per second per client. Higher is better.", "tokens/s", &cats, &pick(&|k, v| crate::load::total(k, v).and(median(&v["aggregate"]["output_token_throughput_per_user"])))));
+            let short: Vec<String> = mine.iter().flat_map(|c| levels.iter().filter(|l| crate::load::too_few(&l.to_string(), &c["concurrency"][l.to_string()])).map(|l| format!("{} with {l}", backend_name(c["backend"].as_str().unwrap_or(""))))).collect();
+            if !short.is_empty() {
+                let _ = write!(h, "<p class=sub>{}: too few requests ended inside the measured window to give a total for {}; those points are left out.</p>", esc(m), esc(&short.join(", ")));
+            }
         }
         h.push_str("</div>");
     }

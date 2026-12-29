@@ -472,17 +472,17 @@ fn shapes(t: &Target, sizing: &Sizing, plan: &Plan, label: &str, tag: &str, reco
             crate::ui::users(level as usize);
             crate::ui::timed(plan.level_duration + plan.level_warmup);
             let base = match name { "short" => 2_000_000, "shared" => 3_000_000, _ => 4_000_000 } + level as u64 * 100_000;
-            let rows = load::closed_loop(|i, origin| send(base + i as u64, origin), level, plan.level_duration, plan.level_warmup);
-            let refs: Vec<&Record> = rows.iter().collect();
-            let agg = metrics::aggregate(&refs);
-            let ok = || rows.iter().filter(|r| r.ok && !r.warmup);
+            let measured = load::closed_loop(|i, origin| send(base + i as u64, origin), level, plan.level_duration, plan.level_warmup);
+            let ok = || measured.rows.iter().filter(|r| r.ok && !r.warmup);
             let kept = metrics::summary(ok().map(|r| r.server_cache_n.map(|n| n as f64))).median;
             seen.extend(ok().filter_map(|r| r.input_sequence_length.map(|n| n as f64)));
-            let total = agg.output_token_throughput.unwrap_or(0.0);
-            crate::say!("  {tag} {name} prompt, {level} client(s): {total:.1} tokens/s in total{}", kept.map_or(String::new(), |k| format!(", {k:.0} tokens kept per request")));
-            crate::ui::sub(&row, &format!("{total:.1}"));
-            levels.insert(level.to_string(), json!({"aggregate": agg, "kept_tokens_per_request": kept}));
-            records.extend(rows.into_iter().map(|mut r| {
+            let (mut entry, users) = (measured.entry(), level.to_string());
+            let total = load::brief(&users, &entry);
+            crate::say!("  {tag} {name} prompt, {level} client(s): {total} tokens/s in total{}", kept.map_or(String::new(), |k| format!(", {k:.0} tokens kept per request")));
+            crate::ui::sub(&row, &total);
+            entry["kept_tokens_per_request"] = json!(kept);
+            levels.insert(users, entry);
+            records.extend(measured.rows.into_iter().map(|mut r| {
                 r.tier = Some(format!("shape-{name}/{out}"));
                 r.cell = Some(label.to_string());
                 r
@@ -612,17 +612,13 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
                 crate::ui::sub(&row, "");
                 crate::ui::users(level as usize);
                 crate::ui::timed(plan.level_duration + plan.level_warmup);
-                let rows = load::closed_loop(|i, origin| judge(ask(t, &text(pairs, 1000 + level as u64 * 100_000 + i as u64), out, origin), inp, out), level, plan.level_duration, plan.level_warmup);
-                let refs: Vec<&Record> = rows.iter().collect();
-                let agg = metrics::aggregate(&refs);
-                crate::say!("  {tag} {level} client(s): {:.1} tokens/s in total", agg.output_token_throughput.unwrap_or(0.0));
-                best = best.max(agg.output_token_throughput.unwrap_or(0.0));
-                crate::ui::sub(&row, &format!("{:.1}", agg.output_token_throughput.unwrap_or(0.0)));
-                let mut entry = load::outcome(&rows);
-                entry["aggregate"] = serde_json::to_value(&agg).unwrap_or(Value::Null);
-                entry["interactive_good_fraction"] = json!(metrics::good_fraction(&refs, &metrics::standard()));
-                levels.insert(level.to_string(), entry);
-                records.extend(rows.into_iter().map(|mut r| {
+                let measured = load::closed_loop(|i, origin| judge(ask(t, &text(pairs, 1000 + level as u64 * 100_000 + i as u64), out, origin), inp, out), level, plan.level_duration, plan.level_warmup);
+                let (entry, users) = (measured.entry(), level.to_string());
+                crate::say!("  {tag} {level} client(s): {} tokens/s in total{}", load::brief(&users, &entry), entry["detail"].as_str().map_or(String::new(), |d| format!(" ({d})")));
+                best = best.max(load::total(&users, &entry).unwrap_or(0.0));
+                crate::ui::sub(&row, &load::brief(&users, &entry));
+                levels.insert(users, entry);
+                records.extend(measured.rows.into_iter().map(|mut r| {
                     r.tier = Some(format!("{inp}/{out}"));
                     r.cell = Some(label.clone());
                     r
@@ -676,7 +672,7 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
         cell["efficiency"] = sensors::efficiency(&samples, (from, to), tokens, cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64());
     }
     cell["score"] = json!(crate::score::cell(&cell));
-    if let Some((_, why)) = crate::score::failed_eight(&cell) {
+    if let Some(why) = crate::score::note(&cell) {
         cell["score_note"] = json!(why);
     }
     match outcome {

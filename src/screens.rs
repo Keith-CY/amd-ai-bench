@@ -37,7 +37,7 @@ pub fn rows(doc: &Value) -> Vec<Row> {
         .flatten()
         .map(|c| {
             let single = &c["single"][HEADLINE];
-            let mut levels: Vec<(u64, f64)> = c["concurrency"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.parse().ok()?, v["aggregate"]["output_token_throughput"].as_f64()?))).collect();
+            let mut levels: Vec<(u64, f64)> = c["concurrency"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.parse().ok()?, crate::load::total(k, v)?))).collect();
             levels.sort_by_key(|l| l.0);
             let verdict = c["evidence"]["verdict"].as_str().unwrap_or("");
             let share = c["evidence"]["placement"]["gpu_share"].as_f64();
@@ -185,7 +185,7 @@ pub fn extras(doc: &Value) -> Vec<(u8, String)> {
         // The highest level every shape reached: what the requests look like decides the total.
         let by = &c["concurrency_shapes"]["shapes"];
         let top = by["short"]["levels"].as_object().and_then(|m| m.keys().filter_map(|k| k.parse::<u64>().ok()).max());
-        let total = |v: &Value| v["aggregate"]["output_token_throughput"].as_f64();
+        let total = |v: &Value| top.and_then(|n| crate::load::total(&n.to_string(), v));
         if let Some((n, short, shared)) = top.and_then(|n| Some((n, total(&by["short"]["levels"][n.to_string()])?, total(&by["shared"]["levels"][n.to_string()])?))) {
             let long = total(&c["concurrency"][n.to_string()]).map_or(String::new(), |l| format!(", {l:.0} with a new long prompt each time"));
             let kept = by["shared"]["levels"][n.to_string()]["kept_tokens_per_request"].as_f64().zip(by["shared"]["input_tokens"].as_f64()).map_or(String::new(), |(k, i)| format!(" ({k:.0} of {i:.0} tokens kept)"));

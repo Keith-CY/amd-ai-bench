@@ -70,7 +70,7 @@ pub fn lines(before: &Value, after: &Value, floor: f64) -> Vec<Line> {
         levels.sort_by_key(|k| numeric(k));
         for l in levels {
             // A level has one total, so there is no spread to compare it with: 3% stands in for it.
-            if let (Some(p), Some(q)) = (b["concurrency"][l]["aggregate"]["output_token_throughput"].as_f64(), a["concurrency"][l]["aggregate"]["output_token_throughput"].as_f64()) {
+            if let (Some(p), Some(q)) = (crate::load::total(l, &b["concurrency"][l]), crate::load::total(l, &a["concurrency"][l])) {
                 let (x, y) = ((p, p * 0.97, p * 1.03), (q, q * 0.97, q * 1.03));
                 out.push(Line { cell: name(b), what: format!("{l} at once, total tokens/s"), before: x, after: y, change: q / p - 1.0, verdict: verdict(x, y, true, floor) });
             }

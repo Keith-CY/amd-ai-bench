@@ -7,6 +7,8 @@
 //! Eight users that failed (the level failed, or the scan stopped at a failure before it) count
 //! as half the most the engine served to fewer users: a server that turns users away scores
 //! lower than one that serves them slowly, not higher, as it would if the part were left out.
+//! Eight users with too few requests in the measured window to give a total are left out, and
+//! the cell says so.
 //!
 //! Scores of the same model compare machines. Scores of different models on one machine say
 //! which is quicker there, not which machine is better.
@@ -40,7 +42,7 @@ pub fn failed_eight(c: &Value) -> Option<(f64, String)> {
     let best = levels
         .iter()
         .filter(|(k, v)| !failed(v) && k.parse::<u32>().is_ok_and(|n| n < 8))
-        .filter_map(|(k, v)| Some((positive(v["aggregate"]["output_token_throughput"].as_f64())?, k.clone())))
+        .filter_map(|(k, v)| Some((crate::load::total(k, v)?, k.clone())))
         .max_by(|a, b| a.0.total_cmp(&b.0));
     let (base, from) = match best {
         Some((v, k)) => (v, format!("{k} user{}", if k == "1" { "" } else { "s" })),
@@ -50,12 +52,20 @@ pub fn failed_eight(c: &Value) -> Option<(f64, String)> {
     Some((counted, format!("eight users failed: the score counts {counted:.1} tokens/s for them, half of the {base:.1} served to {from}")))
 }
 
+/// Why the score of a cell is not the plain mean of its parts, when it is not.
+pub fn note(c: &Value) -> Option<String> {
+    if let Some((_, why)) = failed_eight(c) {
+        return Some(why);
+    }
+    crate::load::too_few("8", &c["concurrency"]["8"]).then(|| "eight users: too few requests ended inside the measured window to give a total, so the score leaves that part out".to_string())
+}
+
 /// The score of one model on one backend, or nothing when the ranked request was not measured.
 pub fn cell(c: &Value) -> Option<f64> {
     let tier = &c["single"][TIER];
     let generate = positive(tier["output_token_throughput_per_user"]["median"].as_f64())?;
     let read = positive(tier["time_to_first_token"]["median"].as_f64()).map(|s| 2048.0 / s);
-    let eight = positive(c["concurrency"]["8"]["aggregate"]["output_token_throughput"].as_f64()).or_else(|| failed_eight(c).map(|(v, _)| v));
+    let eight = crate::load::total("8", &c["concurrency"]["8"]).or_else(|| failed_eight(c).map(|(v, _)| v));
     let parts: Vec<f64> = [Some(generate / REFERENCE_GENERATE), read.map(|r| r / REFERENCE_READ), eight.map(|e| e / REFERENCE_EIGHT_USERS)].into_iter().flatten().collect();
     let mean = (parts.iter().map(|p| p.ln()).sum::<f64>() / parts.len() as f64).exp();
     Some((mean * 1000.0).round() / 10.0)
