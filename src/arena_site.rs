@@ -489,7 +489,7 @@ fn highlights(rows: &[Value], tuned: &[&Value]) -> String {
     if let Some((r, v)) = tuned.iter().filter_map(|r| Some((*r, tps(r)?))).max_by(|a, b| a.1.total_cmp(&b.1)) {
         let changed = r["tuning"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).collect::<Vec<_>>().join(", ");
         let base = rows.iter().filter(|x| st(x, "machine") == st(r, "machine") && st(x, "model") == st(r, "model")).filter_map(tps).max_by(f64::total_cmp);
-        let against = base.map_or(String::new(), |b| format!(" The same model on the same machine writes {} in the fixed configuration.", fmt(b)));
+        let against = base.map_or(String::new(), |b| format!(" In the fixed configuration, the same model on the same machine writes {} tokens a second.", fmt(b)));
         cards.push((false, format!("{} · fastest reachable", mark(r)), fmt(v), "tokens/s".into(), format!("{} with {}.{against}", esc(st(r, "model")), esc(&changed))));
     }
     // The built-in engine on both channels, same machine and model: the best run of each.
