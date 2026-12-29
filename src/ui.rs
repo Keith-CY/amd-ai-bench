@@ -536,7 +536,10 @@ fn draw_loop(tty: bool) {
     let mut prev: Vec<String> = Vec::new();
     let mut prev_dims = (0, 0, 9u8);
     let mut ticks: VecDeque<(Instant, u64)> = VecDeque::new();
-    let mut tick = 0u64;
+    // Sensors, the speed history and the files for other terminals move once a second; the frame
+    // itself is drawn ten times a second, so replies and progress bars move smoothly on screen
+    // and in recordings.
+    let mut next_second = Instant::now();
     let mut out = String::new();
     // The NPU has no load counter. Its driver does say how long it has been powered, which shows
     // whether it is in use at all.
@@ -551,8 +554,13 @@ fn draw_loop(tty: bool) {
         let quitting = QUIT.load(Relaxed);
         let now = Instant::now();
         ticks.push_back((now, CHUNKS.load(Relaxed)));
-        while ticks.len() > 5 {
+        // The live speed is what was written over about the last second.
+        while ticks.len() > 2 && ticks.get(1).is_some_and(|t| now.duration_since(t.0) >= Duration::from_secs(1)) {
             ticks.pop_front();
+        }
+        let second = now >= next_second;
+        if second {
+            next_second = (next_second + Duration::from_secs(1)).max(now);
         }
         let (cols, rows) = if tty { size().unwrap_or((120, 40)) } else { (120, 40) };
         let theme = Theme::from_u8(THEME.load(Relaxed));
@@ -563,10 +571,10 @@ fn draw_loop(tty: bool) {
                 let dt = b.0.duration_since(a.0).as_secs_f64();
                 s.tps = if dt > 0.2 { (b.1 - a.1) as f64 / dt } else { 0.0 };
             }
-            if tick % 4 == 0 {
-                if let Some(im) = &s.image {
-                    s.tps = im.rate;
-                }
+            if let Some(im) = &s.image {
+                s.tps = im.rate;
+            }
+            if second {
                 s.hist.push_back(s.tps);
                 let awake = npu_dir.as_ref().and_then(|d| read(d.join("power/runtime_active_time"))).and_then(|t| t.parse::<f64>().ok()).map(|ms| (now, ms));
                 let npu_awake = awake.zip(npu_last).map(|((t1, a1), (t0, a0))| ((a1 - a0) / (t1.duration_since(t0).as_secs_f64() * 1000.0).max(1.0)).clamp(0.0, 1.0));
@@ -592,7 +600,7 @@ fn draw_loop(tty: bool) {
                 }
                 None => frame(s, theme, cols, rows.saturating_sub(1)),
             };
-            if tick % 4 == 0 {
+            if second {
                 if let Some(p) = &s.snapshot {
                     let _ = std::fs::write(p, lines.join("\n"));
                 }
@@ -636,9 +644,9 @@ fn draw_loop(tty: bool) {
         if quitting {
             break;
         }
-        tick += 1;
-        // A page reacts to keys, so it redraws sooner; the live frame keeps its slow beat.
-        std::thread::sleep(Duration::from_millis(if PAGE.lock().unwrap().is_some() { 60 } else { 250 }));
+        // A page reacts to keys, so it redraws sooner. Without a terminal nothing is drawn, so the
+        // loop only needs its once-a-second work.
+        std::thread::sleep(Duration::from_millis(if PAGE.lock().unwrap().is_some() { 60 } else if tty { 100 } else { 250 }));
     }
 }
 
