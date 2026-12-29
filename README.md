@@ -83,4 +83,3 @@ Open a pull request that adds that file to `submissions/` on the [`arena-data`](
 - [What a run looks like](docs/dashboard.md): the plan page, the live dashboard and its themes, the summary and the share card.
 - [Earlier measurements](docs/earlier-measurements.md): Windows against Ubuntu, Q4 against Q8, MTP by workload, made before this tool.
 - [`registry/`](registry): the pinned engines, models and ROCm runtimes the tool is built with.
-- [`data/`](data/README.md): the audited tables behind the earlier measurements.
