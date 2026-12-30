@@ -486,6 +486,7 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        crate::sensors::unwatch(self.child.id());
         // SAFETY: signalling the child process this struct owns.
         unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
         let deadline = Instant::now() + Duration::from_secs(90);
@@ -515,6 +516,7 @@ pub fn launch_watching(exe: &Path, args: &[String], env: &[(String, String)], lo
     let out = fs::File::create(log)?;
     let begin = Instant::now();
     let child = command(exe, env).args(args).stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out).spawn()?;
+    crate::sensors::watch(child.id());
     let mut server = Server { child, port, startup_seconds: 0.0, log: log.to_path_buf() };
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
     loop {

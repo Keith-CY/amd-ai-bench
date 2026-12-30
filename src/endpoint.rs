@@ -515,10 +515,14 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
     let shown = &t.shown();
     let mut cell = json!({"digest": digest(&id), "identity": id, "evidence": {"verdict": VERDICT, "engine": t.engine, "engine_version": t.version}, "model": shown, "backend": t.engine});
     let label = format!("{shown}/{}", t.engine);
+    // A server this tool did not start is followed too, when it runs as this user.
+    let found = (sensors::watched() == 0).then(|| sensors::listening(t.port)).flatten();
+    if let Some(pid) = found {
+        sensors::watch(pid);
+    }
     let recorder = sensors::record(sensors::INTERVAL);
     let recording = Instant::now();
-    let mut window: Option<(f64, f64, u64)> = None;
-    let mut spans: Vec<(&str, Vec<(f64, f64)>)> = Vec::new();
+    let mut track = sensors::Track::default();
     let mut steps = vec!["size prompts", "speed"];
     if concurrency {
         steps.push("several users");
@@ -580,8 +584,6 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
                 mine.push(r);
             }
         }
-        let (read, write) = sensors::request_spans(&mine, began);
-        spans.extend([("read_prompt", read), ("write_reply", write)]);
         let mut single = Map::new();
         for &(inp, out) in &plan.tiers {
             let tier = format!("{inp}/{out}");
@@ -602,7 +604,7 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
         cell["evidence"]["engine_generate_tokens_per_second"] = json!(median(|r| r.server_decode_tps));
         cell["evidence"]["engine_read_tokens_per_second"] = json!(median(|r| r.server_prefill_tps));
         note_drafts(&mut cell, &ok);
-        window = Some((began, recording.elapsed().as_secs_f64(), mine.iter().filter(|r| r.ok).filter_map(|r| r.output_sequence_length).sum()));
+        track.single(&mine, began, recording.elapsed().as_secs_f64());
         records.extend(mine);
 
         let mut levels = Map::new();
@@ -617,7 +619,9 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
                 crate::ui::sub(&row, "");
                 crate::ui::users(level as usize);
                 crate::ui::timed(plan.level_duration + plan.level_warmup);
+                let began = recording.elapsed().as_secs_f64();
                 let measured = load::closed_loop(|i, origin| judge(ask(t, &text(pairs, 1000 + level as u64 * 100_000 + i as u64), out, origin), inp, out), level, plan.level_duration, plan.level_warmup);
+                track.level(level, began, &measured);
                 let (entry, users) = (measured.entry(), level.to_string());
                 crate::say!("  {tag} {level} client(s): {} tokens/s in total{}", load::brief(&users, &entry), entry["detail"].as_str().map_or(String::new(), |d| format!(" ({d})")));
                 best = best.max(load::total(&users, &entry).unwrap_or(0.0));
@@ -647,7 +651,8 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
             let at = records.len();
             let v = long_input(t, &sizing, context, cap, &tag, &label, records);
             let (read, write) = sensors::request_spans(&records[at..], from);
-            spans.extend([("long_input_read", read), ("long_input_write", write)]);
+            track.span("long_input_read", read);
+            track.span("long_input_write", write);
             crate::ui::result(&crate::screens::brief("context", &v), v["status"] == "complete");
             cell["context"] = v;
         }
@@ -669,13 +674,12 @@ pub fn measure_as(t: &Target, plan: &Plan, gpu: &str, concurrency: bool, with_qu
         Ok(())
     })();
     let samples = recorder.finish();
-    cell["memory"] = sensors::extremes(&samples);
-    cell["phases"] = sensors::phases(&samples, &spans);
+    if let Some(pid) = found {
+        sensors::unwatch(pid);
+    }
+    track.write(&mut cell, &samples);
     let safe: String = tag.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).take(60).collect();
     sensors::save(&samples, &logs.join(format!("{safe}-sensors.jsonl")));
-    if let Some((from, to, tokens)) = window {
-        cell["efficiency"] = sensors::efficiency(&samples, (from, to), tokens, cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64());
-    }
     cell["score"] = json!(crate::score::cell(&cell));
     if let Some(why) = crate::score::note(&cell) {
         cell["score_note"] = json!(why);

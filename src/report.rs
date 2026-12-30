@@ -565,6 +565,8 @@ pub fn render(doc: &Value) -> String {
         .collect();
     h.push_str(&table(&["Model", "Backend", "Placement", "Layers", "Model buffers", "Peak VRAM, GiB", "Least free RAM, GiB", "Disabled or on CPU", "Cell"], &rows, 99));
     h.push_str(&phases_table(&cells));
+    h.push_str(&machine_table(&cells));
+    h.push_str(&energy_table(doc, &cells));
     h.push_str("</div>");
     if cells.is_empty() {
         h.truncate(before_engine);
@@ -614,6 +616,86 @@ fn phases_table(cells: &[Value]) -> String {
     }
     format!("<h3>By phase</h3><p class=sub>One-user test only. Power is the whole chip as it reports itself, not outlet power. Faults read from disk and pages swapped out are for the whole machine.</p>{}",
         table(&["Model", "Backend", "Phase", "Seconds", "GPU busy, %", "Package power, W", "Peak VRAM, GiB", "Peak shared (GTT), GiB", "Least free RAM, GiB", "Faults read from disk", "Pages swapped out"], &rows, 3))
+}
+
+/// The phases of a cell as stored: loading, reading, writing, then each level of users.
+fn phase_names(c: &Value) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = [("load", "Loading the model"), ("read_prompt", "Reading prompts"), ("write_reply", "Writing replies")].iter().map(|(k, n)| (k.to_string(), n.to_string())).collect();
+    let mut levels: Vec<u64> = c["phases"].as_object().into_iter().flatten().filter_map(|(k, _)| k.strip_prefix("users_")?.parse().ok()).collect();
+    levels.sort_unstable();
+    out.extend(levels.into_iter().map(|n| (format!("users_{n}"), format!("{n} user{}", if n == 1 { "" } else { "s" }))));
+    out.retain(|(k, _)| c["phases"][k].is_object());
+    out
+}
+
+/// What the engine server and the machine did in each phase: CPU time, where the server's
+/// threads ran, time spent waiting, and the server's memory. Older results have none of it.
+fn machine_table(cells: &[Value]) -> String {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for c in cells {
+        for (key, name) in phase_names(c) {
+            let p = &c["phases"][&key];
+            if p["cpu_busy_cores"].is_null() && p["server_cpu_cores"].is_null() {
+                continue;
+            }
+            let n = |k: &str| p[k].as_f64().map_or("–".into(), fmt);
+            let pair = |a: &str, b: &str| match (p[a].as_f64(), p[b].as_f64()) {
+                (None, None) => "–".to_string(),
+                (x, y) => format!("{} / {}", x.map_or("–".into(), fmt), y.map_or("–".into(), fmt)),
+            };
+            let memory = match ["server_anon_peak_gib", "server_shmem_peak_gib", "server_file_peak_gib"].map(|k| p[k].as_f64()) {
+                [None, None, None] => "–".to_string(),
+                v => v.map(|x| x.map_or("–".into(), fmt)).join(" / "),
+            };
+            let ccd = p["server_cpu_share_by_l3"].as_array().map_or("–".into(), |v| v.iter().filter_map(|x| x.as_f64()).map(|x| format!("{:.0}", x * 100.0)).collect::<Vec<_>>().join(" / "));
+            rows.push(vec![esc(c["model"].as_str().unwrap_or("")), backend_name(c["backend"].as_str().unwrap_or("")), name, n("server_cpu_cores"), n("server_busy_threads_mean"), n("cpu_busy_cores"), ccd, n("pressure_cpu_some_percent"), pair("pressure_memory_some_percent", "pressure_memory_full_percent"), pair("pressure_io_some_percent", "pressure_io_full_percent"), memory, n("server_swap_peak_gib")]);
+        }
+    }
+    if rows.is_empty() {
+        return String::new();
+    }
+    format!("<h3>What the machine was doing</h3><p class=sub>Cores are CPU time per second: 1 is one core kept busy. A busy thread ran at least half of each quarter second. The cache groups are the CPU's last-level caches, on a Ryzen its CCDs, in order of their first CPU. Waiting is the share of time some task, or every task (after the slash), was held up for CPU, memory or storage (Linux pressure stall information). Server memory is its own memory, the shared memory it holds (ROCm keeps its pinned host buffers there) and the file pages it maps.</p>{}",
+        table(&["Model", "Backend", "Phase", "Server CPU, cores", "Busy server threads", "Machine CPU, cores", "Server CPU by cache group, %", "Waiting on CPU, %", "Waiting on memory, %", "Waiting on storage, %", "Server memory, own / shared / file, GiB", "Server swap, GiB"], &rows, 3))
+}
+
+/// Energy per token while reading prompts, while writing replies and at each level of users,
+/// from the chip's package power, in all and above what the machine used at rest.
+fn energy_table(doc: &Value, cells: &[Value]) -> String {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for c in cells {
+        let mut parts: Vec<(String, &Value, &str)> = Vec::new();
+        let by = &c["efficiency"]["by_phase"];
+        let tier = by["tier"].as_str().unwrap_or("");
+        let prompt = tier.split('/').next().and_then(|t| t.parse::<u64>().ok()).map_or(String::new(), |t| format!(" of {}", group(t)));
+        parts.push((format!("Reading prompts{prompt} tokens"), &by["read_prompt"], "input"));
+        parts.push(("Writing replies, one user".into(), &by["write_reply"], "output"));
+        let mut levels: Vec<(u64, &Value)> = c["concurrency"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.parse().ok()?, &v["energy"]))).collect();
+        levels.sort_by_key(|l| l.0);
+        for (n, e) in levels {
+            parts.push((format!("{n} user{}", if n == 1 { "" } else { "s" }), e, "output"));
+        }
+        for (name, e, per) in parts {
+            if !e.is_object() {
+                continue;
+            }
+            let n = |k: &str| e[k].as_f64().map_or("–".into(), fmt);
+            // A prompt token costs hundredths of a joule: three decimals keep two figures.
+            let j = |k: &str| e[k].as_f64().map_or("–".into(), |v| if v < 1.0 { format!("{v:.3}") } else { fmt(v) });
+            rows.push(vec![esc(c["model"].as_str().unwrap_or("")), backend_name(c["backend"].as_str().unwrap_or("")), name, n("seconds"), n("mean_power_w"), j(&format!("joules_per_{per}_token")), j(&format!("joules_per_{per}_token_above_idle"))]);
+        }
+    }
+    if rows.is_empty() {
+        return String::new();
+    }
+    let rest = doc["idle"]["mean_power_w"].as_f64().map_or("The machine was not read at rest, so nothing is given above it.".to_string(), |w| format!("At rest before the first cell the package used {w:.1} W."));
+    format!("<h3>Energy by phase</h3><p class=sub>Package power as the chip reports it, joined between readings; not outlet power. Reading prompts is per prompt token, the rest per reply token. Levels of users count the reply tokens written inside their window. {rest}</p>{}",
+        table(&["Model", "Backend", "Phase", "Seconds", "Package power, W", "Joules per token", "Above rest, J per token"], &rows, 3))
+}
+
+/// 2048 as 2,048.
+fn group(n: u64) -> String {
+    let s = n.to_string();
+    s.as_bytes().rchunks(3).rev().map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join(",")
 }
 
 fn quality_section(cells: &[Value], models: &[String]) -> String {
@@ -738,6 +820,25 @@ mod tests {
         let html = render(&json!({"gpu_label": "g", "cells": [moved], "probe": {}}));
         assert!(html.contains("On the GPU by request: <code>per_layer&lt;x&gt;</code>, 1 tensor, 10.7 GiB, weights read with load mode none"));
         assert!(html.contains("ROCm_Host scratch 10.8 GiB") && !html.contains("ROCm0 scratch"));
+    }
+
+    #[test]
+    fn the_machine_and_energy_tables_appear_only_for_results_that_have_them() {
+        let phases = json!({"read_prompt": {"seconds": 4.0, "server_cpu_cores": 1.02, "cpu_busy_cores": 1.4, "server_busy_threads_mean": 1.0, "server_cpu_share_by_l3": [0.97, 0.03], "pressure_cpu_some_percent": 0.5, "pressure_memory_some_percent": 0.0, "pressure_memory_full_percent": 0.0, "server_anon_peak_gib": 0.6, "server_shmem_peak_gib": 13.4, "server_file_peak_gib": 0.4},
+            "users_4": {"seconds": 40.0, "server_cpu_cores": 1.1, "cpu_busy_cores": 1.5}, "users_8": {"seconds": 41.0, "cpu_busy_cores": 1.6}});
+        let cell = json!({"model": "m", "backend": "rocm", "status": "complete", "single": {}, "evidence": {}, "memory": {}, "phases": phases,
+            "efficiency": {"status": "complete", "by_phase": {"tier": "2048/256", "read_prompt": {"seconds": 4.0, "mean_power_w": 98.0, "joules_per_input_token": 0.0957, "joules_per_input_token_above_idle": 0.0811}, "write_reply": {"seconds": 11.0, "mean_power_w": 88.0, "joules_per_output_token": 1.89}}},
+            "concurrency": {"8": {"energy": {"seconds": 41.0, "mean_power_w": 104.0, "joules_per_output_token": 1.5}}, "4": {"energy": {"seconds": 40.0, "mean_power_w": 101.0, "joules_per_output_token": 1.9}}}});
+        let html = render(&json!({"gpu_label": "g", "cells": [cell], "idle": {"mean_power_w": 12.34}, "probe": {}}));
+        for want in ["What the machine was doing", "97 / 3", "0.60 / 13.4 / 0.40", "Energy by phase", "Reading prompts of 2,048 tokens", "0.096", "0.081", "1.89", "At rest before the first cell the package used 12.3 W"] {
+            assert!(html.contains(want), "{want}");
+        }
+        // Levels in order of users.
+        assert!(html.find(">4 users<").unwrap() < html.find(">8 users<").unwrap());
+        let old = json!({"model": "m", "backend": "rocm", "status": "complete", "single": {}, "evidence": {}, "memory": {}, "phases": {"read_prompt": {"seconds": 4.0, "gpu_busy_mean_percent": 90.0}}, "efficiency": {"status": "complete", "mean_power_w": 90.0}});
+        let html = render(&json!({"gpu_label": "g", "cells": [old], "probe": {}}));
+        assert!(!html.contains("What the machine was doing") && !html.contains("Energy by phase"));
+        assert_eq!((group(2048), group(512), group(1234567)), ("2,048".to_string(), "512".to_string(), "1,234,567".to_string()));
     }
 
     #[test]

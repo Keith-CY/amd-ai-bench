@@ -422,13 +422,12 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
     }
     let recorder = sensors::record(sensors::INTERVAL);
     let recording = Instant::now();
-    let mut window: Option<(f64, f64, u64)> = None;
-    let mut spans: Vec<(&str, Vec<(f64, f64)>)> = Vec::new();
+    let mut track = sensors::Track::default();
     let outcome = (|| -> Result<()> {
         ui::step("load");
         let loading = recording.elapsed().as_secs_f64();
         let (server, proof) = start(ctx, &tag, &base)?;
-        spans.push(("load", vec![(loading, recording.elapsed().as_secs_f64())]));
+        track.span("load", vec![(loading, recording.elapsed().as_secs_f64())]);
         ui::result(&format!("{:.0} s", server.startup_seconds), true);
         ui::engine(engine_facts(&proof));
         ui::step("speed");
@@ -467,9 +466,7 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
         cell["single"] = Value::Object(single);
         endpoint::note_drafts(&mut cell, &mine.iter().filter(|r| r.ok).collect::<Vec<_>>());
         ui::result(&cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64().map_or(String::new(), |t| format!("{t:.1}")), true);
-        window = Some((began, recording.elapsed().as_secs_f64(), mine.iter().filter(|r| r.ok).filter_map(|r| r.output_sequence_length).sum()));
-        let (read, write) = sensors::request_spans(&mine, began);
-        spans.extend([("read_prompt", read), ("write_reply", write)]);
+        track.single(&mine, began, recording.elapsed().as_secs_f64());
         records.extend(mine);
         drop(server);
 
@@ -485,16 +482,18 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
                 let params = ServerParams { slots: level, slot_context: 4096, ..Default::default() };
                 let level_id = identify(ctx, gpu, backend, model_id, &drafting(ctx, params.clone()))?;
                 let mut entry = json!({"digest": registry::digest(&level_id), "status": "complete"});
-                let run = (|| -> Result<load::Level> {
+                let run = (|| -> Result<(load::Level, f64)> {
                     let (server, _) = start(ctx, &format!("{tag}-c{level}"), &params)?;
                     let prompt = exact_prompt(server.port, inp, template_overhead(server.port)?, 0)?;
                     let port = server.port;
                     ui::users(level as usize);
                     ui::timed(plan.level_duration + plan.level_warmup);
-                    Ok(load::closed_loop(|_, origin| client::judge(ask(port, &prompt, out, None, origin), inp, out), level, plan.level_duration, plan.level_warmup))
+                    let began = recording.elapsed().as_secs_f64();
+                    Ok((load::closed_loop(|_, origin| client::judge(ask(port, &prompt, out, None, origin), inp, out), level, plan.level_duration, plan.level_warmup), began))
                 })();
                 match run {
-                    Ok(measured) => {
+                    Ok((measured, began)) => {
+                        track.level(level, began, &measured);
                         let got = measured.entry();
                         let users = level.to_string();
                         say!("  {tag} {level} client(s): {} tokens/s in total{}", load::brief(&users, &got), got["detail"].as_str().map_or(String::new(), |d| format!(" ({d})")));
@@ -528,12 +527,8 @@ fn measure(ctx: &Ctx, plan: &Plan, gpu: &str, backend: &str, model_id: &str, con
         Ok(())
     })();
     let samples = recorder.finish();
-    cell["memory"] = sensors::extremes(&samples);
-    cell["phases"] = sensors::phases(&samples, &spans);
+    track.write(&mut cell, &samples);
     sensors::save(&samples, &ctx.logs.join(format!("{tag}-sensors.jsonl")));
-    if let Some((from, to, tokens)) = window {
-        cell["efficiency"] = sensors::efficiency(&samples, (from, to), tokens, cell["single"]["2048/256"]["output_token_throughput_per_user"]["median"].as_f64());
-    }
     cell["score"] = json!(score::cell(&cell));
     if let Some(why) = score::note(&cell) {
         cell["score_note"] = json!(why);
@@ -620,6 +615,17 @@ fn default_models(probe: &Value, search: &[PathBuf]) -> Vec<String> {
     out
 }
 
+/// What the machine uses before anything is measured; the energy figures also give the share
+/// above it.
+fn at_rest() -> Value {
+    say!("Reading the machine at rest for {} s", sensors::IDLE.as_secs());
+    let idle = sensors::idle(sensors::IDLE);
+    if let Some(w) = idle["mean_power_w"].as_f64() {
+        say!("  At rest: {w:.1} W package power");
+    }
+    idle
+}
+
 /// Write the result, the request records and the report of a finished run.
 fn finish(out: &Path, doc: &Value, records: &[Record]) -> Result<()> {
     let mut f = fs::File::create(out.join("requests.jsonl"))?;
@@ -692,6 +698,7 @@ fn measure_target(a: &RunArgs, target: &endpoint::Target, probe: Value, gpu: Str
     }
     say!("{gpu}\nModel: {} on {}{}\nOutput: {}", target.shown(), target.engine, target.version.as_ref().map(|v| format!(" {v}")).unwrap_or_default(), out.display());
     ui::start(&a.ui, ui::Theme::parse(&a.theme).context("--theme is panel, quiet or score")?, !a.no_live_text);
+    let idle = at_rest();
     let mut records: Vec<Record> = Vec::new();
     let before = records.len();
     let mut cell = endpoint::measure(target, &a.preset.plan(), &gpu, !a.no_concurrency, a.tests.iter().any(|t| t == "quality"), (a.tests.iter().any(|t| t == "context") || a.preset == Preset::Standard).then_some(a.max_context), a.tests.iter().any(|t| t == "shapes"), &out.join("logs"), &mut records);
@@ -711,6 +718,7 @@ fn measure_target(a: &RunArgs, target: &endpoint::Target, probe: Value, gpu: Str
         "engine_tag": registry::engine().source_tag,
         "gpu_label": gpu,
         "cells": [cell],
+        "idle": idle,
         "energy": {"status": "untested", "reason": "no outlet power meter"},
         "probe": probe,
     });
@@ -862,6 +870,7 @@ fn run(mut a: RunArgs) -> Result<()> {
     let _locks = engine::exclusive(&a.lock)?;
     let started = utc_now();
     ui::start(&a.ui, ui::Theme::parse(&a.theme).context("--theme is panel, quiet or score")?, !a.no_live_text);
+    let idle = at_rest();
     let eng = registry::engine();
     let mut cells: Vec<Value> = Vec::new();
     let mut records: Vec<Record> = Vec::new();
@@ -1028,6 +1037,7 @@ fn run(mut a: RunArgs) -> Result<()> {
         "engine_tag": own_engine.as_ref().map_or(eng.source_tag.clone(), |e| format!("llama.cpp {}", e.version)),
         "gpu_label": gpu,
         "cells": cells,
+        "idle": idle,
         "energy": {"status": "untested", "reason": "no outlet power meter"},
         "probe": probe,
     });
