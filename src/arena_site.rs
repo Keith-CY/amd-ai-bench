@@ -147,8 +147,9 @@ fn nav(up: &str, current: &str) -> String {
 /// The foot of every page: the lab's name across the measure, then a title block.
 fn footer(note: &str, data: &str) -> String {
     format!(
-        "<footer class=ft><a class=\"ft-sig rv\" href=\"https://lapla.si/\" aria-label=\"Lapla SI\">{}</a><div class=\"ft-tb rv\"><p>© 2026 Lapla SI</p><p>{note}</p><p>Measured with amd-ai-bench</p><p><a href=\"{data}\">data.json</a></p></div></footer>",
-        logo("ft-logo", 120.0)
+        "<footer class=ft><a class=\"ft-sig rv\" href=\"https://lapla.si/\" aria-label=\"Lapla SI\">{}</a><div class=\"ft-tb rv\"><p>© 2026 Lapla SI</p><p>{note}</p><p>Measured with amd-ai-bench</p><p><a href=\"{data}\">data.json</a></p></div><p class=ft-legal>{}</p></footer>",
+        logo("ft-logo", 120.0),
+        crate::report::INDEPENDENT
     )
 }
 
@@ -282,7 +283,7 @@ fn row(r: &Value, i: usize, max: f64, board: bool) -> String {
     if let (Some(p), Some(k)) = (r["peak_total_tokens_per_second"].as_f64(), r["peak_total_clients"].as_str()) {
         lines.push(format!("{} t/s with {} users", fmt(p), esc(k)));
     }
-    let extra = [r["score"].as_f64().map(|v| format!("score {v:.0}")), r["mean_power_w"].as_f64().map(|w| format!("{w:.0} W package"))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let extra = [r["score"].as_f64().map(|v| format!("score {v:.0}")), r["mean_power_w"].as_f64().map(|w| format!("{w:.0} W {}", crate::sensors::power_words(st(r, "power_scope")).1))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     if !extra.is_empty() {
         lines.push(extra);
     }
@@ -479,8 +480,10 @@ fn highlights(rows: &[Value], tuned: &[&Value]) -> String {
     let mut cards: Vec<(bool, String, String, String, String)> = Vec::new();
     let mark = |r: &Value| format!("{}{}", glyph(st(r, "backend")), esc(&backend_name(st(r, "backend"))));
     let mut power = None;
-    if let Some((r, w)) = rows.iter().filter_map(|r| Some((r, r["mean_power_w"].as_f64()?))).min_by(|a, b| a.1.total_cmp(&b.1)) {
-        power = Some((false, format!("{} · least power", mark(r)), format!("{w:.0}"), "watts".into(), format!("{} at {} tokens/s. Package power as the chip reports it, not at the outlet.", esc(st(r, "model")), tps(r).map_or("–".into(), fmt))));
+    // Only readings of one kind are compared: package power where there is any, else card power.
+    let scope = ["package", "card"].into_iter().find(|s| rows.iter().any(|r| st(r, "power_scope") == *s && r["mean_power_w"].is_number()));
+    if let Some((r, w)) = rows.iter().filter(|r| scope.is_some_and(|s| st(r, "power_scope") == s)).filter_map(|r| Some((r, r["mean_power_w"].as_f64()?))).min_by(|a, b| a.1.total_cmp(&b.1)) {
+        power = Some((false, format!("{} · least power", mark(r)), format!("{w:.0}"), "watts".into(), format!("{} at {} tokens/s. {}", esc(st(r, "model")), tps(r).map_or("–".into(), fmt), crate::sensors::power_words(st(r, "power_scope")).2)));
     }
     if let Some((r, p)) = rows.iter().filter_map(|r| Some((r, r["peak_total_tokens_per_second"].as_f64()?))).max_by(|a, b| a.1.total_cmp(&b.1)) {
         cards.push((false, format!("{} · many users", mark(r)), fmt(p), "tokens/s in total".into(), format!("{} serving {} users at once.", esc(st(r, "model")), esc(r["peak_total_clients"].as_str().unwrap_or("several")))));
@@ -737,6 +740,7 @@ main{counter-reset:sec}
 .ft-tb>*{min-width:0;margin:0 1.2rem 0 0;padding:.9rem 1.2rem .9rem 0;box-shadow:inset -1px 0 0 var(--line)}
 .ft-tb>*:last-child{box-shadow:none;margin-right:0;padding-right:0}
 .ft-tb a{color:var(--ink);background:linear-gradient(var(--line),var(--line)) 0 100%/100% 1px no-repeat}.ft-tb a:hover{color:var(--sig-d)}
+.ft-legal{margin:0;padding:.9rem 0 0;box-shadow:inset 0 1px 0 var(--line);font:400 12px/1.45 var(--mono);color:var(--mute)}
 .pt{color:var(--sig)}
 @keyframes rise{from{opacity:0;transform:translateY(14px)}}@keyframes needle{from{opacity:0;transform:scaleY(0)}}
 @media(prefers-reduced-motion:no-preference){.motion-ready .rv{transition:opacity 700ms var(--e),translate 900ms var(--e)}.motion-ready .rv:not(.in){opacity:0;translate:0 16px}
@@ -1188,6 +1192,23 @@ start();
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_page_says_the_project_is_not_amds() {
+        let f = footer("n", "data.json");
+        assert!(f.contains("<p class=ft-legal>amd-ai-bench is an independent project. It is not made, endorsed or supported by AMD."), "{f}");
+        assert!(crate::report::render(&json!({"gpu_label": "g", "cells": [], "probe": {}})).contains(crate::report::INDEPENDENT));
+    }
+
+    #[test]
+    fn least_power_compares_readings_of_one_kind() {
+        let r = |backend: &str, w: f64, scope: &str| json!({"model": "m", "backend": backend, "tokens_per_second": 40.0, "mean_power_w": w, "power_scope": scope});
+        // A discrete card's own 60 W is not less than a whole chip's 90 W: package readings win.
+        let h = highlights(&[r("vulkan", 90.0, "package"), r("rocm", 60.0, "card"), r("cpu", 95.0, "package")], &[]);
+        assert!(h.contains(">90<small>watts") && h.contains("CPU, GPU and the rest of the chip together"), "{h}");
+        let h = highlights(&[r("rocm", 60.0, "card"), r("vulkan", 75.0, "unknown")], &[]);
+        assert!(h.contains(">60<small>watts") && h.contains("graphics card's own power reading"), "{h}");
+    }
 
     #[test]
     fn the_replay_writes_a_whole_reply_and_names_who_finished_first() {

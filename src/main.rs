@@ -45,7 +45,7 @@ use std::time::{Duration, Instant};
 const ARENA_REPO: &str = "https://github.com/Keith-CY/amd-ai-bench";
 
 #[derive(Parser)]
-#[command(name = "aab", version, about = "Local AI benchmark for AMD Radeon and Ryzen AI systems on Linux")]
+#[command(name = "aab", version, about = "Local AI benchmark for AMD Radeon and Ryzen AI systems on Linux. An independent project, not made, endorsed or supported by AMD")]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -719,6 +719,7 @@ fn measure_target(a: &RunArgs, target: &endpoint::Target, probe: Value, gpu: Str
         "gpu_label": gpu,
         "cells": [cell],
         "idle": idle,
+        "power": sensors::power_source(),
         "energy": {"status": "untested", "reason": "no outlet power meter"},
         "probe": probe,
     });
@@ -1038,6 +1039,7 @@ fn run(mut a: RunArgs) -> Result<()> {
         "gpu_label": gpu,
         "cells": cells,
         "idle": idle,
+        "power": sensors::power_source(),
         "energy": {"status": "untested", "reason": "no outlet power meter"},
         "probe": probe,
     });

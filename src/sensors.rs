@@ -1,6 +1,7 @@
 //! AMD device counters as a time series. Read-only; changes no power setting.
 //!
-//! The amdgpu power reading on an APU is package power, not GPU power and not outlet power.
+//! The amdgpu power reading on an APU is package power, not GPU power and not outlet power; on a
+//! discrete card it is the card's own. `power_source` records which, and `power_words` names it.
 //!
 //! A measured run also follows the engine server it started: the CPU time of its threads and on
 //! which last-level cache (on a Ryzen, which CCD) they ran, its memory, and how long the machine
@@ -19,37 +20,89 @@ fn read_int(path: &PathBuf) -> Option<i64> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
-/// (name with unit, file) for every counter this host exposes.
+/// (name with unit, file) for every counter this host exposes. The GPU counters come from one
+/// card, the one `sysinfo::measured_card` picks, so two AMD cards never write over each other.
+/// `soc_power_uw` is that card's power reading, whatever it covers: see `power_source`.
 pub fn sources() -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
-    for entry in fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        let dev = entry.path().join("device");
-        let is_card = name.strip_prefix("card").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-        if !is_card || fs::read_to_string(dev.join("vendor")).map(|v| v.trim() != "0x1002").unwrap_or(true) {
-            continue;
-        }
+    if let Some((_, dev, _)) = crate::sysinfo::measured_card() {
         for (file, key) in [("mem_info_vram_used", "vram_used_bytes"), ("mem_info_gtt_used", "gtt_used_bytes"), ("gpu_busy_percent", "gpu_busy_percent")] {
             if dev.join(file).is_file() {
                 out.push((key.to_string(), dev.join(file)));
             }
         }
-    }
-    for entry in fs::read_dir("/sys/class/hwmon").into_iter().flatten().flatten() {
-        let chip = fs::read_to_string(entry.path().join("name")).unwrap_or_default().trim().to_string();
-        let wanted: &[(&str, &str)] = match chip.as_str() {
-            "amdgpu" => &[("power1_average", "soc_power_uw"), ("temp1_input", "gpu_temp_mc"), ("freq1_input", "gpu_clock_hz")],
-            "k10temp" => &[("temp1_input", "cpu_temp_mc")],
-            _ => &[],
-        };
-        for (file, key) in wanted {
-            if entry.path().join(file).is_file() {
-                out.push((key.to_string(), entry.path().join(file)));
+        if let Some(hwmon) = card_hwmon(&dev) {
+            if let Some(file) = power_file(&hwmon) {
+                out.push(("soc_power_uw".to_string(), hwmon.join(file)));
+            }
+            for (file, key) in [("temp1_input", "gpu_temp_mc"), ("freq1_input", "gpu_clock_hz")] {
+                if hwmon.join(file).is_file() {
+                    out.push((key.to_string(), hwmon.join(file)));
+                }
             }
         }
     }
+    for entry in fs::read_dir("/sys/class/hwmon").into_iter().flatten().flatten() {
+        if fs::read_to_string(entry.path().join("name")).unwrap_or_default().trim() == "k10temp" && entry.path().join("temp1_input").is_file() {
+            out.push(("cpu_temp_mc".to_string(), entry.path().join("temp1_input")));
+        }
+    }
     out.sort();
+    out.dedup_by(|a, b| a.0 == b.0);
     out
+}
+
+/// The amdgpu sensor folder of a card.
+fn card_hwmon(dev: &std::path::Path) -> Option<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(dev.join("hwmon")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| fs::read_to_string(p.join("name")).is_ok_and(|n| n.trim() == "amdgpu")).collect();
+    found.sort();
+    found.into_iter().next()
+}
+
+/// The power file of an amdgpu sensor folder: the average where the driver gives one, otherwise
+/// the current reading (newer kernels give some discrete cards only that).
+fn power_file(hwmon: &std::path::Path) -> Option<&'static str> {
+    ["power1_average", "power1_input"].into_iter().find(|f| hwmon.join(f).is_file())
+}
+
+/// What the power reading of this machine covers, for the run's record: `package` on a chip with
+/// integrated graphics (CPU, GPU and the rest of the chip), `card` on a discrete card (the card
+/// alone), `unknown` when the ROCm kernel interface does not say.
+pub fn power_source() -> Value {
+    match crate::sysinfo::measured_card() {
+        Some((card, dev, integrated)) => json!({
+            "scope": match integrated { Some(true) => "package", Some(false) => "card", None => "unknown" },
+            "card": card,
+            "reading": card_hwmon(&dev).and_then(|h| power_file(&h)),
+        }),
+        None => json!({"scope": "unknown", "card": null, "reading": null}),
+    }
+}
+
+/// What the power figures of a run cover: "package", "card" or "unknown". Runs recorded before the
+/// tool said so are read from the probe: no memory of its own in the ROCm kernel interface means
+/// integrated graphics.
+pub fn power_scope(doc: &Value) -> &'static str {
+    match doc["power"]["scope"].as_str() {
+        Some("package") => "package",
+        Some("card") => "card",
+        Some(_) => "unknown",
+        None => match doc["probe"]["kfd_nodes"][0]["local_mem_size_bytes"].as_i64() {
+            Some(0) => "package",
+            Some(_) => "card",
+            None => "unknown",
+        },
+    }
+}
+
+/// How to name power figures of a scope: a column heading, a short word after a number of watts,
+/// and the sentence that says what is counted.
+pub fn power_words(scope: &str) -> (&'static str, &'static str, &'static str) {
+    match scope {
+        "package" => ("Package power", "package", "Package power as the chip reports it: CPU, GPU and the rest of the chip together, not outlet power."),
+        "card" => ("Card power", "card", "The graphics card's own power reading: the CPU and the rest of the machine are not counted, so it cannot be set against the package power of a chip with integrated graphics."),
+        _ => ("GPU power reading", "GPU reading", "The graphics driver's power reading; whether it covers the whole chip or only the graphics card is not known."),
+    }
 }
 
 pub fn sample(sources: &[(String, PathBuf)], t: f64) -> Value {

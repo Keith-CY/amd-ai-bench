@@ -167,18 +167,19 @@ pub fn pick(files: &[Remote], spec: &Spec) -> Result<Vec<Remote>> {
 }
 
 /// The token for private or gated repositories, when the user set one. Never printed.
+/// `HF_TOKEN`, for huggingface.co only: a mirror set with `HF_ENDPOINT` never gets it.
 fn token() -> Option<String> {
-    std::env::var("HF_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+    engine::hf_bearer(std::env::var("HF_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()))
 }
 
 /// The file list of a repository on Hugging Face.
 fn remote_listing(repo: &str) -> Result<Vec<Remote>> {
     let (mut c, config) = engine::curl(token().as_deref())?;
-    c.args(["--max-time", "30", &format!("https://huggingface.co/api/models/{repo}/tree/main?recursive=true")]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    c.args(["--max-time", "30", &format!("{}/api/models/{repo}/tree/main?recursive=true", engine::hf_base())]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let out = engine::spawn_curl(c, config)?.wait_with_output()?;
     if !out.status.success() {
         // curl's own message names the address and the HTTP status; it never holds the token.
-        return fail("untested", format!("cannot list {repo} on Hugging Face ({}); for a private or gated repository set HF_TOKEN", String::from_utf8_lossy(&out.stderr).trim()));
+        return fail("untested", format!("cannot list {repo} on Hugging Face ({}); for a private or gated repository set HF_TOKEN{}", String::from_utf8_lossy(&out.stderr).trim(), if engine::hf_base().contains("//huggingface.co") { "" } else { " and leave HF_ENDPOINT unset, since a mirror gets no token" }));
     }
     let tree: Value = serde_json::from_slice(&out.stdout).with_context(|| format!("the file list of {repo} is not JSON"))?;
     Ok(listing(&tree))
@@ -281,7 +282,7 @@ pub fn register(spec: &str, offline: bool, vram_gib: Option<f64>) -> Result<Desc
                 return fail("untested", format!("{}: the repository lists no checksum for this file, so a download could not be verified", base(&r.path)));
             };
             let entry = FileEntry { path: Some(base(&r.path).to_string()), name: None, size: r.size, sha256: sha, url: None };
-            located.paths.push(engine::obtain_with(&entry, &format!("https://huggingface.co/{repo}/resolve/main/{}", r.path), &folder.join(base(&r.path)), &[], offline, token().as_deref())?);
+            located.paths.push(engine::obtain_with(&entry, &engine::hf_url(&repo, "main", &r.path), &folder.join(base(&r.path)), &[], offline, token().as_deref())?);
         }
     }
     let mut d = described(&located, vram_gib)?;

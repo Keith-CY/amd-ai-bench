@@ -120,7 +120,10 @@ pub fn changes(before: &Value, after: &Value) -> Vec<String> {
         };
         check(what, &at(before), &at(after));
     }
-    let name = |c: &Value| format!("{}/{}", c["model"].as_str().unwrap_or("?"), c["backend"].as_str().unwrap_or("?"));
+    // Package power and a card's own power are different quantities, so their watts do not compare.
+    let covers = |doc: &Value| Value::from(crate::sensors::power_words(crate::sensors::power_scope(doc)).1);
+    check("What the power reading covers", &covers(before), &covers(after));
+    let name =|c: &Value| format!("{}/{}", c["model"].as_str().unwrap_or("?"), c["backend"].as_str().unwrap_or("?"));
     let empty = Vec::new();
     for b in before["cells"].as_array().unwrap_or(&empty) {
         let Some(a) = after["cells"].as_array().unwrap_or(&empty).iter().find(|a| name(a) == name(b)) else { continue };
@@ -182,5 +185,11 @@ mod tests {
         assert!(changes(&run("7.0.0", Some("26.0"), "aa"), &run("7.0.0", Some("26.0"), "aa")).is_empty());
         let c = changes(&run("7.0.0", Some("26.0"), "aa"), &run("7.0.1", None, "bb"));
         assert_eq!(c, ["Kernel: 7.0.0 → 7.0.1", "Mesa: 26.0 → not recorded", "m/rocm settings and files (digest): aa → bb"]);
+        // A run on a chip with integrated graphics against one on a discrete card.
+        let mut card = run("7.0.0", Some("26.0"), "aa");
+        card["power"] = json!({"scope": "card"});
+        let mut package = run("7.0.0", Some("26.0"), "aa");
+        package["power"] = json!({"scope": "package"});
+        assert_eq!(changes(&package, &card), ["What the power reading covers: package → card"]);
     }
 }

@@ -1,0 +1,43 @@
+name: Something went wrong
+description: A run that stopped, a wrong number or a page that looks broken.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [When something goes wrong](https://github.com/Keith-CY/amd-ai-bench/blob/main/docs/troubleshooting.md) lists the common messages and what to do about them.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected and what you got.
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      placeholder: aab run --models qwen3-8b-q4
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Output of `aab --version`
+      placeholder: aab 0.3.10
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: The last lines the run printed
+      description: With `--ui off` the run prints plain lines, which are easier to copy. If an engine server stopped, the end of its log in the run folder's `logs/` helps too.
+      render: text
+  - type: textarea
+    id: probe
+    attributes:
+      label: Output of `aab probe`
+      description: What the tool sees of the machine. It holds no host name, user name or serial number; read it before you paste it.
+      render: json
+    validations:
+      required: true

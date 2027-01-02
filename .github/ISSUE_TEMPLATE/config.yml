@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: When something goes wrong
+    url: https://github.com/Keith-CY/amd-ai-bench/blob/main/docs/troubleshooting.md
+    about: The common messages and what to do about them.
+  - name: Put a result on the arena
+    url: https://github.com/Keith-CY/amd-ai-bench#contribute-a-result
+    about: Results go in as a pull request to the arena-data branch, not as an issue.

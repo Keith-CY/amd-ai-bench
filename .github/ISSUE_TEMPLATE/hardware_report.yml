@@ -1,0 +1,43 @@
+name: How it went on my hardware
+description: The tool on a GPU or system it has not been tried on, whether it worked or not.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The tool has been tested on a Ryzen AI Max 390 (Radeon 8050S). A report from other Radeon cards and Ryzen AI chips, working or not, shows what to fix next. To put a working run on the board, see [Contribute a result](https://github.com/Keith-CY/amd-ai-bench#contribute-a-result).
+  - type: input
+    id: hardware
+    attributes:
+      label: GPU and system
+      placeholder: Radeon RX 9070 XT, Ryzen 7 9700X, 32 GB
+    validations:
+      required: true
+  - type: checkboxes
+    id: worked
+    attributes:
+      label: What worked
+      options:
+        - label: Vulkan
+        - label: ROCm (say which runtime below)
+        - label: A server I started, with --endpoint
+  - type: textarea
+    id: notes
+    attributes:
+      label: What happened
+      description: The command, what stopped and the message, or the numbers you got.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Output of `aab --version`
+    validations:
+      required: true
+  - type: textarea
+    id: probe
+    attributes:
+      label: Output of `aab probe`
+      description: It holds no host name, user name or serial number; read it before you paste it.
+      render: json
+    validations:
+      required: true

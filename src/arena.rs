@@ -92,8 +92,10 @@ pub fn validate(doc: &Value) -> Result<()> {
     let own_model = |c: &Value| !c["identity"]["model_source"].is_null();
     let own_engine = |c: &Value| c["engine_source"] == "user" || c["identity"]["engine_source"] == "user";
     let all_own_engine = doc["cells"].as_array().is_some_and(|cells| cells.iter().filter(|c| c["identity"]["kind"] != "endpoint").all(own_engine) && cells.iter().any(own_engine));
-    if !all_own_engine && doc["engine_tag"].as_str() != Some(registry::engine().source_tag.as_str()) {
-        bail!("engine {} is not the pinned release", doc["engine_tag"]);
+    // Any release that was pinned at some time: results stay valid when a newer one is pinned.
+    let pinned = registry::engine_tagged(doc["engine_tag"].as_str().unwrap_or(""));
+    if !all_own_engine && pinned.is_none() {
+        bail!("engine {} is not a release this version of amd-ai-bench knows; a newer version may", doc["engine_tag"]);
     }
     if doc["gpu_label"].as_str().map_or(true, str::is_empty) || doc["probe"]["gpus"][0]["pci_device"].is_null() {
         bail!("the hardware description is missing");
@@ -164,7 +166,8 @@ pub fn validate(doc: &Value) -> Result<()> {
             params.draft = Some(serde_json::from_value(s["draft"].clone()).with_context(|| format!("{name}: the drafting file is not described"))?);
             params.speculation = s["speculation"].as_str().unwrap_or("").to_string();
         }
-        let mut expected = registry::identity(c["identity"]["gpu"].as_str().unwrap_or(""), c["backend"].as_str().unwrap_or(""), c["model"].as_str().unwrap_or(""), &params)?;
+        let eng = pinned.clone().context("no pinned release to check this cell against")?;
+        let mut expected = registry::identity_on(&eng, c["identity"]["gpu"].as_str().unwrap_or(""), c["backend"].as_str().unwrap_or(""), c["model"].as_str().unwrap_or(""), &params)?;
         expected.rocm_runtime = c["identity"]["rocm_runtime"].as_str().map(String::from);
         if c["digest"].as_str() != Some(registry::digest(&expected).as_str()) {
             bail!("{name}: not measured with the default settings and pinned files");
@@ -262,7 +265,7 @@ fn facts(doc: &Value, c: &Value) -> Value {
         "caveats": Some(caveats.join(" · ")).filter(|t| !t.is_empty()),
         "digest": s(&c["digest"]),
         "score": crate::score::cell(c).map(|v| format!("{v:.0}")),
-        "efficiency": match (c["efficiency"]["tokens_per_second_per_watt"].as_f64(), c["efficiency"]["mean_power_w"].as_f64()) { (Some(e), Some(w)) => Some(format!("{e:.2} tokens/s per watt at {w:.0} W package power")), _ => None },
+        "efficiency": match (c["efficiency"]["tokens_per_second_per_watt"].as_f64(), c["efficiency"]["mean_power_w"].as_f64()) { (Some(e), Some(w)) => Some(format!("{e:.2} tokens/s per watt at {w:.0} W, {}", crate::sensors::power_words(crate::sensors::power_scope(doc)).0.to_lowercase())), _ => None },
     })
 }
 
@@ -372,6 +375,9 @@ pub fn build(input: &Path, output: &Path) -> Result<(usize, Vec<String>)> {
             row["score"] = json!(crate::score::cell(c));
             row["tokens_per_second_per_watt"] = c["efficiency"]["tokens_per_second_per_watt"].clone();
             row["mean_power_w"] = c["efficiency"]["mean_power_w"].clone();
+            // Package power of a chip with integrated graphics and a discrete card's own power are
+            // different quantities; the board never ranks one against the other.
+            row["power_scope"] = json!(crate::sensors::power_scope(&doc));
             let best = c["concurrency"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((crate::load::total(k, v)?, k.clone()))).max_by(|a, b| a.0.total_cmp(&b.0));
             row["peak_total_tokens_per_second"] = json!(best.as_ref().map(|b| b.0));
             row["peak_total_clients"] = json!(best.map(|b| b.1));
@@ -426,6 +432,35 @@ mod tests {
                 {"model": "qwen3-8b-q4", "backend": "vulkan", "status": "failed", "failure": "out_of_memory", "single": {}, "concurrency": {}, "evidence": {}}
             ]
         })
+    }
+
+    #[test]
+    fn published_submissions_keep_validating() {
+        // Files on the arena exactly as they were submitted, made by 0.2.0 and 0.3.8: built-in
+        // engines, a server of one's own, Loom and a model file of one's own. A change to the
+        // format or to the registry that rejects one of them rejects every earlier submission.
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/submissions");
+        let mut n = 0;
+        for e in fs::read_dir(&dir).expect("tests/submissions").flatten() {
+            let p = e.path();
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            if !name.ends_with(".json") {
+                continue;
+            }
+            let doc: Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
+            validate(&doc).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            assert_eq!(file_name(&doc), name);
+            let records = dir.join(records_name(&name));
+            if records.is_file() {
+                reproduce(&doc, &records).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            }
+            n += 1;
+        }
+        assert!(n >= 4, "{n} submissions");
+        // A release that was never pinned is refused by name.
+        let mut doc: Value = serde_json::from_str(&fs::read_to_string(dir.join("20261221t080921z-eca1-radeon-8050s-gfx1151-96-gib.json")).unwrap()).unwrap();
+        doc["engine_tag"] = json!("b1");
+        assert!(validate(&doc).unwrap_err().to_string().contains("not a release this version of amd-ai-bench knows"));
     }
 
     #[test]

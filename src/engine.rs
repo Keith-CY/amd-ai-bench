@@ -86,6 +86,34 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     Ok(digest)
 }
 
+/// Where Hugging Face files come from: the `HF_ENDPOINT` the Hugging Face tools read, for a mirror,
+/// or huggingface.co. Every pinned file is checked against its SHA-256 sum after the download, so
+/// a mirror cannot change what is measured.
+pub fn hf_base() -> String {
+    hf_base_from(std::env::var("HF_ENDPOINT").ok())
+}
+
+fn hf_base_from(endpoint: Option<String>) -> String {
+    endpoint.map(|e| e.trim().trim_end_matches('/').to_string()).filter(|e| e.starts_with("https://") || e.starts_with("http://")).unwrap_or_else(|| HF.to_string())
+}
+
+const HF: &str = "https://huggingface.co";
+
+/// The address of a file in a Hugging Face repository at a revision.
+pub fn hf_url(repo: &str, revision: &str, path: &str) -> String {
+    format!("{}/{repo}/resolve/{revision}/{path}", hf_base())
+}
+
+/// An access token for Hugging Face downloads. It goes to huggingface.co only, never to a mirror.
+pub fn hf_bearer(token: Option<String>) -> Option<String> {
+    token.filter(|_| hf_base() == HF)
+}
+
+/// The host a download comes from, for the line that announces it.
+fn host(url: &str) -> &str {
+    url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or("")
+}
+
 /// A verified local copy of one pinned file: an existing one from `search`, or a download.
 pub fn obtain(entry: &FileEntry, url: &str, target: &Path, search: &[PathBuf], offline: bool) -> Result<PathBuf> {
     obtain_with(entry, url, target, search, offline, None)
@@ -143,13 +171,18 @@ pub fn obtain_with(entry: &FileEntry, url: &str, target: &Path, search: &[PathBu
     }
     let dir = target.parent().context("target has no parent")?;
     fs::create_dir_all(dir)?;
-    crate::say!("Downloading {} ({:.2} GB)", entry.label(), entry.size as f64 / 1e9);
+    crate::say!("Downloading {} ({:.2} GB) from {}", entry.label(), entry.size as f64 / 1e9, host(url));
     let part = target.with_extension("part");
     // curl carries the TLS stack, which keeps this binary free of C dependencies.
     let (mut c, config) = curl(bearer)?;
     c.args(["--retry", "3", "--continue-at", "-", "--output"]).arg(&part).arg(url);
     let status = spawn_curl(c, config)?.wait()?;
     if !status.success() || fs::metadata(&part)?.len() != entry.size || sha256_file(&part)? != entry.sha256 {
+        // A short file is resumed by the next run. A whole one with the wrong content would be
+        // resumed from its end forever, so it goes, and the next run fetches it again.
+        if fs::metadata(&part).is_ok_and(|m| m.len() >= entry.size) {
+            let _ = fs::remove_file(&part);
+        }
         return fail("untested", format!("download of {} failed verification", entry.label()));
     }
     fs::rename(&part, target)?;
@@ -211,7 +244,7 @@ pub fn model_files(id: &str, model: &Model, search: &[PathBuf], offline: bool) -
     let mut paths = Vec::new();
     for f in &model.files {
         let rel = f.path.clone().context("weight file without a path")?;
-        let url = format!("https://huggingface.co/{}/resolve/{}/{}", model.repo, model.revision, rel);
+        let url = hf_url(&model.repo, &model.revision, &rel);
         paths.push(obtain(f, &url, &home().join("models").join(id).join(&rel), search, offline)?);
     }
     if paths.iter().any(|p| p.parent() != paths[0].parent()) {
@@ -613,6 +646,38 @@ I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 18432, kv_unified =
         fs::write(&exe, "#!/bin/sh\necho \"$0: error while loading shared libraries\" >&2\nexit 127\n").unwrap();
         assert!(describe_dir(&dir, "vulkan", None).unwrap_err().to_string().contains("does not start"));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_whole_download_with_the_wrong_content_is_fetched_again() {
+        // curl reads file:// addresses; without curl there is nothing to download with.
+        if Command::new("curl").arg("--version").output().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("rb-obtain-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("served.bin");
+        fs::write(&source, b"twelve bytes").unwrap();
+        let entry = FileEntry { path: Some("w.bin".into()), name: None, size: 12, sha256: "0".repeat(64), url: None };
+        let target = dir.join("w.bin");
+        let url = format!("file://{}", source.display());
+        assert!(obtain(&entry, &url, &target, &[], false).unwrap_err().to_string().contains("failed verification"));
+        assert!(!target.with_extension("part").exists(), "a whole file that fails the check is not kept");
+        // A short one is kept for the next run to go on from.
+        fs::write(&source, b"short").unwrap();
+        assert!(obtain(&entry, &url, &target, &[], false).is_err());
+        assert!(target.with_extension("part").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_mirror_is_used_only_when_it_is_an_address() {
+        assert_eq!(hf_base_from(None), "https://huggingface.co");
+        assert_eq!(hf_base_from(Some(" https://hf-mirror.com/ ".into())), "https://hf-mirror.com");
+        assert_eq!(hf_base_from(Some("http://10.0.0.2:8080".into())), "http://10.0.0.2:8080");
+        assert_eq!(hf_base_from(Some("hf-mirror.com".into())), "https://huggingface.co");
+        assert_eq!(hf_base_from(Some(String::new())), "https://huggingface.co");
+        assert_eq!((host("https://hf-mirror.com/a/b"), host("https://github.com/x")), ("hf-mirror.com", "github.com"));
     }
 
     #[test]

@@ -81,6 +81,9 @@ pub(crate) fn legend(names: &[String]) -> String {
     s + "</div>"
 }
 
+/// Said wherever the tool's pages go: the name has AMD in it, the project does not belong to AMD.
+pub const INDEPENDENT: &str = "amd-ai-bench is an independent project. It is not made, endorsed or supported by AMD. AMD, Radeon, Ryzen and ROCm are trademarks of Advanced Micro Devices, Inc.";
+
 pub(crate) fn table(head: &[&str], rows: &[Vec<String>], numeric_from: usize) -> String {
     let mut s = String::from("<div class=wrap><table><tr>");
     for (i, h) in head.iter().enumerate() {
@@ -369,10 +372,11 @@ pub fn render(doc: &Value) -> String {
         h.push_str(&table(&["Model", "Backend", "Score", "Tokens/s", "First token, s", "Peak VRAM, GiB", "Power, W", "Tokens/s per watt", "Joules per token"], &glance, 2));
         let _ = write!(
             h,
-            "<p class=sub>Score: 100 is a Radeon 8050S running Qwen3-8B Q4 on ROCm ({} tokens/s generated, {} prompt tokens/s read, {} tokens/s with eight users); it is the geometric mean of those three speeds against that machine, over the ones measured. Eight users that failed count as half the most served to fewer users. Compare scores of the same model. Power is what the chip reports for the whole package during the one-user test, not outlet power; joules per token counts the time spent reading prompts too.</p></div>",
+            "<p class=sub>Score: 100 is a Radeon 8050S running Qwen3-8B Q4 on ROCm ({} tokens/s generated, {} prompt tokens/s read, {} tokens/s with eight users); it is the geometric mean of those three speeds against that machine, over the ones measured. Eight users that failed count as half the most served to fewer users. Compare scores of the same model. Power is the mean during the one-user test. {} Joules per token counts the time spent reading prompts too.</p></div>",
             crate::score::REFERENCE_GENERATE,
             crate::score::REFERENCE_READ,
-            crate::score::REFERENCE_EIGHT_USERS
+            crate::score::REFERENCE_EIGHT_USERS,
+            crate::sensors::power_words(crate::sensors::power_scope(doc)).2
         );
     }
 
@@ -511,7 +515,7 @@ pub fn render(doc: &Value) -> String {
                 ]
             })
             .collect();
-        h.push_str(&table(&["Model", "Backend", "Start, t/s", "End, t/s", "Speed kept", "Peak GPU °C", "Peak package W", "Prefill 512", "Prefill 4,096", "Generate 128", "Generate 128 at depth 4,096"], &rows, 2));
+        h.push_str(&table(&["Model", "Backend", "Start, t/s", "End, t/s", "Speed kept", "Peak GPU °C", &format!("Peak {} W", crate::sensors::power_words(crate::sensors::power_scope(doc)).1), "Prefill 512", "Prefill 4,096", "Generate 128", "Generate 128 at depth 4,096"], &rows, 2));
         h.push_str("</div>");
     }
 
@@ -564,7 +568,7 @@ pub fn render(doc: &Value) -> String {
         })
         .collect();
     h.push_str(&table(&["Model", "Backend", "Placement", "Layers", "Model buffers", "Peak VRAM, GiB", "Least free RAM, GiB", "Disabled or on CPU", "Cell"], &rows, 99));
-    h.push_str(&phases_table(&cells));
+    h.push_str(&phases_table(doc, &cells));
     h.push_str(&machine_table(&cells));
     h.push_str(&energy_table(doc, &cells));
     h.push_str("</div>");
@@ -585,12 +589,12 @@ pub fn render(doc: &Value) -> String {
         vec!["Graphics memory".into(), format!("dedicated {} · shared (GTT) {} · system RAM {:.1} GiB", gib(&g["vram_total_bytes"]), gib(&g["gtt_total_bytes"]), p["memory"]["MemTotal"].as_f64().unwrap_or(0.0) / 1048576.0)],
         vec!["GPU".into(), format!("PCI {} rev {} · driver {} · VBIOS {} · compute target {}", s(&g["pci_device"]), s(&g["pci_revision"]), s(&g["driver"]), s(&g["vbios_version"]), p["kfd_nodes"][0]["gfx_target_version"])],
         vec!["Graphics stack".into(), format!("Mesa {} · linux-firmware {}", s(&p["software"]["mesa_package"]), s(&p["software"]["linux_firmware_package"]))],
-        vec!["Energy".into(), "Not measured. There is no outlet meter, and the on-chip sensor reports package power only.".into()],
+        vec!["Power reading".into(), format!("{}{} There is no outlet meter.", crate::sensors::power_words(crate::sensors::power_scope(doc)).2, doc["power"]["card"].as_str().map_or(String::new(), |c| format!(" Read from {}{}.", esc(c), doc["power"]["reading"].as_str().map_or(String::new(), |r| format!(", {}", esc(r))))))],
     ];
     h.push_str("<h2>This machine</h2><div class=card>");
     h.push_str(&table(&["", ""], &facts, 99));
     h.push_str("</div>");
-    let _ = write!(h, "<footer>Speeds are timed by the client and follow the metric definitions of NVIDIA AIPerf 0.15. Fewer than 100 samples are shown as a median, never as a percentile. Full records: <code>result.json</code>, <code>requests.jsonl</code>.</footer></main></html>");
+    let _ = write!(h, "<footer>Speeds are timed by the client and follow the metric definitions of NVIDIA AIPerf 0.15. Fewer than 100 samples are shown as a median, never as a percentile. Full records: <code>result.json</code>, <code>requests.jsonl</code>. {INDEPENDENT}</footer></main></html>");
     h
 }
 
@@ -598,7 +602,7 @@ pub fn render(doc: &Value) -> String {
 /// that ran the same model graded the same questions the same way. Counts only: with about 30
 /// questions per category a percentage would suggest a precision that is not there.
 /// What the machine was doing while a model loaded, read prompts and wrote replies.
-fn phases_table(cells: &[Value]) -> String {
+fn phases_table(doc: &Value, cells: &[Value]) -> String {
     let mut rows: Vec<Vec<String>> = Vec::new();
     for c in cells {
         for (key, name) in [("load", "Loading the model"), ("read_prompt", "Reading prompts"), ("write_reply", "Writing replies")] {
@@ -614,8 +618,9 @@ fn phases_table(cells: &[Value]) -> String {
     if rows.is_empty() {
         return String::new();
     }
-    format!("<h3>By phase</h3><p class=sub>One-user test only. Power is the whole chip as it reports itself, not outlet power. Faults read from disk and pages swapped out are for the whole machine.</p>{}",
-        table(&["Model", "Backend", "Phase", "Seconds", "GPU busy, %", "Package power, W", "Peak VRAM, GiB", "Peak shared (GTT), GiB", "Least free RAM, GiB", "Faults read from disk", "Pages swapped out"], &rows, 3))
+    format!("<h3>By phase</h3><p class=sub>One-user test only. {} Faults read from disk and pages swapped out are for the whole machine.</p>{}",
+        crate::sensors::power_words(crate::sensors::power_scope(doc)).2,
+        table(&["Model", "Backend", "Phase", "Seconds", "GPU busy, %", &format!("{}, W", crate::sensors::power_words(crate::sensors::power_scope(doc)).0), "Peak VRAM, GiB", "Peak shared (GTT), GiB", "Least free RAM, GiB", "Faults read from disk", "Pages swapped out"], &rows, 3))
 }
 
 /// The phases of a cell as stored: loading, reading, writing, then each level of users.
@@ -659,7 +664,8 @@ fn machine_table(cells: &[Value]) -> String {
 }
 
 /// Energy per token while reading prompts, while writing replies and at each level of users,
-/// from the chip's package power, in all and above what the machine used at rest.
+/// from the power reading (package or card, see `sensors::power_words`), in all and above what
+/// the machine used at rest.
 fn energy_table(doc: &Value, cells: &[Value]) -> String {
     let mut rows: Vec<Vec<String>> = Vec::new();
     for c in cells {
@@ -687,9 +693,12 @@ fn energy_table(doc: &Value, cells: &[Value]) -> String {
     if rows.is_empty() {
         return String::new();
     }
-    let rest = doc["idle"]["mean_power_w"].as_f64().map_or("The machine was not read at rest, so nothing is given above it.".to_string(), |w| format!("At rest before the first cell the package used {w:.1} W."));
-    format!("<h3>Energy by phase</h3><p class=sub>Package power as the chip reports it, joined between readings; not outlet power. Reading prompts is per prompt token, the rest per reply token. Levels of users count the reply tokens written inside their window. {rest}</p>{}",
-        table(&["Model", "Backend", "Phase", "Seconds", "Package power, W", "Joules per token", "Above rest, J per token"], &rows, 3))
+    let scope = crate::sensors::power_scope(doc);
+    let (heading, _, sentence) = crate::sensors::power_words(scope);
+    let what = match scope { "package" => "the package used", "card" => "the card used", _ => "the power reading was" };
+    let rest = doc["idle"]["mean_power_w"].as_f64().map_or("The machine was not read at rest, so nothing is given above it.".to_string(), |w| format!("At rest before the first cell {what} {w:.1} W."));
+    format!("<h3>Energy by phase</h3><p class=sub>{sentence} Readings are joined with straight lines. Reading prompts is per prompt token, the rest per reply token. Levels of users count the reply tokens written inside their window. {rest}</p>{}",
+        table(&["Model", "Backend", "Phase", "Seconds", &format!("{heading}, W"), "Joules per token", "Above rest, J per token"], &rows, 3))
 }
 
 /// 2048 as 2,048.
@@ -829,10 +838,19 @@ mod tests {
         let cell = json!({"model": "m", "backend": "rocm", "status": "complete", "single": {}, "evidence": {}, "memory": {}, "phases": phases,
             "efficiency": {"status": "complete", "by_phase": {"tier": "2048/256", "read_prompt": {"seconds": 4.0, "mean_power_w": 98.0, "joules_per_input_token": 0.0957, "joules_per_input_token_above_idle": 0.0811}, "write_reply": {"seconds": 11.0, "mean_power_w": 88.0, "joules_per_output_token": 1.89}}},
             "concurrency": {"8": {"energy": {"seconds": 41.0, "mean_power_w": 104.0, "joules_per_output_token": 1.5}}, "4": {"energy": {"seconds": 40.0, "mean_power_w": 101.0, "joules_per_output_token": 1.9}}}});
-        let html = render(&json!({"gpu_label": "g", "cells": [cell], "idle": {"mean_power_w": 12.34}, "probe": {}}));
-        for want in ["What the machine was doing", "97 / 3", "0.60 / 13.4 / 0.40", "Energy by phase", "Reading prompts of 2,048 tokens", "0.096", "0.081", "1.89", "At rest before the first cell the package used 12.3 W"] {
+        let html = render(&json!({"gpu_label": "g", "cells": [cell.clone()], "idle": {"mean_power_w": 12.34}, "power": {"scope": "package", "card": "card1", "reading": "power1_average"}, "probe": {}}));
+        for want in ["What the machine was doing", "97 / 3", "0.60 / 13.4 / 0.40", "Energy by phase", "Reading prompts of 2,048 tokens", "0.096", "0.081", "1.89", "At rest before the first cell the package used 12.3 W", "Package power, W", "Read from card1, power1_average"] {
             assert!(html.contains(want), "{want}");
         }
+        // A discrete card reports only itself, and the report says so wherever it shows watts.
+        let card = render(&json!({"gpu_label": "g", "cells": [cell.clone()], "idle": {"mean_power_w": 30.0}, "power": {"scope": "card", "card": "card0", "reading": "power1_input"}, "probe": {}}));
+        for want in ["the card used 30.0 W", "Card power, W", "the CPU and the rest of the machine are not counted"] {
+            assert!(card.contains(want), "{want}");
+        }
+        assert!(!card.contains("Package power"));
+        // Runs from before the tool said so: a GPU without memory of its own is integrated.
+        let earlier = render(&json!({"gpu_label": "g", "cells": [cell], "idle": {"mean_power_w": 9.0}, "probe": {"kfd_nodes": [{"local_mem_size_bytes": 0}]}}));
+        assert!(earlier.contains("the package used 9.0 W"));
         // Levels in order of users.
         assert!(html.find(">4 users<").unwrap() < html.find(">8 users<").unwrap());
         let old = json!({"model": "m", "backend": "rocm", "status": "complete", "single": {}, "evidence": {}, "memory": {}, "phases": {"read_prompt": {"seconds": 4.0, "gpu_busy_mean_percent": 90.0}}, "efficiency": {"status": "complete", "mean_power_w": 90.0}});

@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+/// The engine release new runs use. `engines.json` keeps every release that was ever pinned, so
+/// the arena can still check the results measured with it; an entry is never removed.
 pub const ENGINE: &str = "llama.cpp-b13304";
 
 #[derive(Deserialize, Clone, Debug)]
@@ -176,8 +178,17 @@ struct Models {
 }
 
 pub fn engine() -> Engine {
+    engines().remove(ENGINE).expect("the pinned engine is in engines.json")
+}
+
+fn engines() -> BTreeMap<String, Engine> {
     let doc: Engines = serde_json::from_str(include_str!("../registry/engines.json")).expect("engines.json");
-    doc.engines[ENGINE].clone()
+    doc.engines
+}
+
+/// A release that was pinned at some time, by the tag results name it with (`b13304`).
+pub fn engine_tagged(tag: &str) -> Option<Engine> {
+    engines().into_values().find(|e| e.source_tag == tag)
 }
 
 pub fn models() -> BTreeMap<String, Model> {
@@ -352,11 +363,15 @@ pub struct Identity {
 }
 
 pub fn identity(gpu: &str, backend: &str, model_id: &str, server: &ServerParams) -> Result<Identity> {
+    identity_on(&engine(), gpu, backend, model_id, server)
+}
+
+/// The identity of a cell measured with `eng`, one of the releases pinned at some time.
+pub fn identity_on(eng: &Engine, gpu: &str, backend: &str, model_id: &str, server: &ServerParams) -> Result<Identity> {
     // A user build is identified by its version and the checksum of its server binary.
     let (engine_tag, engine_sha256, engine_source) = match user_engine(backend) {
         Some(u) => (format!("llama.cpp {}", u.version), u.server_sha256, Some("user".to_string())),
         None => {
-            let eng = engine();
             let build = eng.builds.get(backend).with_context(|| format!("no {backend} build of the pinned engine"))?;
             (eng.source_tag.clone(), build.sha256.clone(), None)
         }

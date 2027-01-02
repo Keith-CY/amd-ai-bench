@@ -96,7 +96,7 @@ pub fn gpus() -> Vec<Value> {
             "subsystem": [read(dev.join("subsystem_vendor")), read(dev.join("subsystem_device"))],
             "driver": driver,
             "vbios_version": read(dev.join("vbios_version")),
-            "integrated": read(dev.join("boot_vga")).map(|v| v == "1"),
+            "integrated": kfd_properties(&dev).and_then(|p| integrated(&p)),
             "vram_total_bytes": num(dev.join("mem_info_vram_total")),
             "visible_vram_total_bytes": num(dev.join("mem_info_vis_vram_total")),
             "gtt_total_bytes": num(dev.join("mem_info_gtt_total")),
@@ -109,6 +109,36 @@ pub fn gpus() -> Vec<Value> {
         }));
     }
     out
+}
+
+/// Whether a GPU shares its package with the CPU, from its node in the ROCm kernel interface: a
+/// chip with integrated graphics has no memory of its own there (`local_mem_size 0`, though the
+/// firmware may set aside most of the RAM for it), a discrete card reports its VRAM.
+pub fn integrated(kfd_properties: &str) -> Option<bool> {
+    let size = kfd_properties.lines().find(|l| l.split_whitespace().next() == Some("local_mem_size"))?.split_whitespace().nth(1)?.parse::<i64>().ok()?;
+    Some(size == 0)
+}
+
+/// The properties of a card's node in the ROCm kernel interface, matched by its render node.
+fn kfd_properties(dev: &Path) -> Option<String> {
+    let minor = dirs(&dev.join("drm").display().to_string()).iter().find_map(|p| p.file_name()?.to_str()?.strip_prefix("renderD")?.parse::<i64>().ok())?;
+    dirs("/sys/class/kfd/kfd/topology/nodes").iter().filter_map(|n| read(n.join("properties"))).find(|p| p.lines().any(|l| l.split_whitespace().eq(["drm_render_minor", minor.to_string().as_str()])))
+}
+
+/// The AMD card whose counters a run reads: the one with the most memory of its own, so a
+/// discrete card wins over the small graphics core of a desktop Ryzen beside it. Its device folder
+/// and whether it shares the package with the CPU.
+pub fn measured_card() -> Option<(String, std::path::PathBuf, Option<bool>)> {
+    dirs("/sys/class/drm")
+        .into_iter()
+        .filter(|c| c.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix("card")).is_some_and(|n| !n.is_empty() && n.chars().all(|ch| ch.is_ascii_digit())))
+        .map(|c| (c.file_name().unwrap_or_default().to_string_lossy().to_string(), c.join("device")))
+        .filter(|(_, dev)| read(dev.join("vendor")).as_deref() == Some("0x1002"))
+        .max_by_key(|(_, dev)| num(dev.join("mem_info_vram_total")).unwrap_or(0))
+        .map(|(name, dev)| {
+            let integrated = kfd_properties(&dev).and_then(|p| integrated(&p));
+            (name, dev, integrated)
+        })
 }
 
 /// Compute nodes as the ROCm kernel interface describes them.
@@ -251,6 +281,14 @@ mod tests {
         assert_eq!(gpu_label(&p), "Radeon 8050S (gfx1151, 96 GiB)");
         let bare = json!({"cpu": {"model": "AMD Ryzen 9 9950X"}, "gpus": [{"pci_device": "0x7550"}], "kfd_nodes": []});
         assert_eq!(gpu_label(&bare), "AMD GPU 0x7550");
+    }
+
+    #[test]
+    fn a_gpu_with_no_memory_of_its_own_shares_the_package() {
+        // The Radeon 8050S of a Ryzen AI Max 390 with 96 GiB set aside for it, then a discrete card.
+        assert_eq!(integrated("cpu_cores_count 0\nsimd_count 64\nlocal_mem_size 0\ndrm_render_minor 128\n"), Some(true));
+        assert_eq!(integrated("simd_count 192\nlocal_mem_size 25753026560\n"), Some(false));
+        assert_eq!(integrated("simd_count 64\n"), None);
     }
 
     #[test]

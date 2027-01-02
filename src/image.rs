@@ -361,7 +361,7 @@ pub fn run(b: &Block) -> Vec<Value> {
                 let env = engine::runtime_env(&exe, backend, rocm.as_deref())?;
                 let device = choose_device(&engine::list_devices(&exe, &env)?, &build.device_prefix)?;
                 let file = FileEntry { path: Some(ck.file.into()), name: None, size: ck.size, sha256: ck.sha256.into(), url: None };
-                let url = format!("https://huggingface.co/{}/resolve/{}/{}", ck.repo, ck.revision, ck.file);
+                let url = engine::hf_url(ck.repo, ck.revision, ck.file);
                 let weights = engine::obtain(&file, &url, &engine::home().join("models").join(ck.id).join(ck.file), b.search, b.offline)?;
                 crate::ui::engine(vec![(0, clean_device(&device)), (0, format!("{SAMPLER}, guidance {GUIDANCE}")), (0, "fixed seeds, 1 warm-up picture".into())]);
                 crate::ui::step("draw");

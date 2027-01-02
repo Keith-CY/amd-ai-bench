@@ -67,6 +67,16 @@ With `--endpoint` the tool measures the model a local server is hosting, so any 
 
 
 
+## Where files come from
+
+| Variable | What it does |
+|---|---|
+| `AMD_AI_BENCH_HOME` | The folder for engines, models and runs. Default `~/amd-ai-bench` (or `~/radeon-bench`, if that folder is already there). |
+| `HF_ENDPOINT` | A Hugging Face mirror, as the Hugging Face tools read it, for example `https://hf-mirror.com`. Pinned files are checked against their SHA-256 sums, so a mirror cannot change what is measured. |
+| `HF_TOKEN` | An access token for private or gated repositories. It is sent to huggingface.co only, never to a mirror. |
+
+Engines come from GitHub releases and the pinned ROCm runtime from AMD's repository; each download line names its host. A download that stops goes on where it stopped at the next run. [When something goes wrong](troubleshooting.md) covers failed downloads.
+
 ## Building and the ROCm runtime
 
 All dependencies are pure Rust, so a C compiler is needed only as the linker for build scripts. Downloads use the system `curl`. The ROCm backend needs an extracted ROCm distribution, passed with `--rocm-runtime` or found as a `runtime-*` folder next to a `--search` path. When there is none, the distribution pinned for the GPU family in [`registry/runtimes.json`](../registry/runtimes.json) is downloaded, checked against its SHA-256 and unpacked under `~/amd-ai-bench`; `--offline` forbids the download. The two opt-in tests, the precision comparison and the runtime download are unit-tested against a scripted server and have not yet run on the reference host. Timing follows the metric definitions of NVIDIA AIPerf 0.15. Each cell records what the engine actually placed on the GPU, and a cell that fails is reported as failed, never rerun on another backend.

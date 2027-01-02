@@ -25,6 +25,8 @@
               ./registry/models.json
               ./registry/engines.json
               ./registry/runtimes.json
+              # Submissions as published, which the tests check still validate.
+              ./tests/submissions
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;

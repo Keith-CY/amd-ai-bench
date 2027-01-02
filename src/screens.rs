@@ -130,7 +130,7 @@ pub fn markdown(doc: &Value) -> String {
     for r in rows(doc) {
         let _ = writeln!(s, "| {} | {} | {} | {} | {} | {} | {} |", r.model, backend_label(&r.backend), num(r.tps, 1, ""), num(r.first, 2, " s"), num(r.watts, 0, " W"), num(r.per_watt, 2, ""), num(r.score, 0, ""));
     }
-    s.push_str("\nOne user, 2,048 tokens in, 256 out. Power is the chip's own package reading, not outlet power.\n");
+    let _ = writeln!(s, "\nOne user, 2,048 tokens in, 256 out. {}", crate::sensors::power_words(crate::sensors::power_scope(doc)).2);
     s
 }
 
